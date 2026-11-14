@@ -42,3 +42,19 @@ require("modules.glass")
 -------------------------------
 -- what Settings > Windows changes; anything required after this line wins
 require("modules.settings")
+
+--------------------------------
+---- YOUR OWN CONFIGURATION ----
+--------------------------------
+-- personal, per-machine settings; created once, never touched by Lucid or the installer
+local function maybe_create(file)
+    local f = io.open(file)
+    if f then
+        f:close()
+        return
+    end
+    f = io.open(file, "w")
+    if f then f:close() end
+end
+maybe_create(os.getenv("HOME") .. "/.config/hypr/hypr-user.lua")
+pcall(require, "hypr-user")

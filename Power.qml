@@ -32,9 +32,9 @@ Singleton {
             return ;
         }
         if (id === "logout") {
-            // uwsm only stops a session it started; a lua config reads a dispatch as
-            // lua, where a bare "exit" is no dispatcher, and a hyprlang one wants it bare
-            Quickshell.execDetached(["sh", "-c", "uwsm stop 2>/dev/null || hyprctl dispatch 'hl.dsp.exit()' || hyprctl dispatch exit"]);
+            // uwsm only stops a session it started, so every step runs and may fail:
+            // a lua config reads a dispatch as lua, where a bare "exit" is no dispatcher
+            Quickshell.execDetached(["sh", "-c", "uwsm stop 2>/dev/null; hyprctl dispatch 'hl.dsp.exit()' 2>/dev/null; hyprctl dispatch exit 2>/dev/null"]);
             return ;
         }
         var cmds = {

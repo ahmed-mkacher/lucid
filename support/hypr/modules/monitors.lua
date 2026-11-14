@@ -150,4 +150,9 @@ LucidMonitors = M
 pcall(M.apply)
 pcall(workspaces, config())
 
+-- ponytail: no outputs exist while config is parsed, so the apply above drops
+-- every "disabled"; re-apply once hyprland is up, and on each hotplug.
+hl.on("hyprland.start", M.apply)
+hl.on("monitor.added", M.apply)
+
 return M

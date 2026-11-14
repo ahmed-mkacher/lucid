@@ -826,9 +826,9 @@ Singleton {
 
     function runPower(id) {
         var cmds = {
-            // uwsm only stops a session it started, so fall back to hyprland; a lua
-            // config reads a dispatch as lua, where a bare "exit" is no dispatcher
-            "logout": ["sh", "-c", "uwsm stop 2>/dev/null || hyprctl dispatch 'hl.dsp.exit()' || hyprctl dispatch exit"],
+            // uwsm only stops a session it started, so every step runs and may fail:
+            // a lua config reads a dispatch as lua, where a bare "exit" is no dispatcher
+            "logout": ["sh", "-c", "uwsm stop 2>/dev/null; hyprctl dispatch 'hl.dsp.exit()' 2>/dev/null; hyprctl dispatch exit 2>/dev/null"],
             "suspend": ["systemctl", "suspend"],
             "shutdown": ["systemctl", "poweroff"],
             "hibernate": ["systemctl", "hibernate"],
