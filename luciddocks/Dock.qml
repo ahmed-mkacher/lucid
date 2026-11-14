@@ -4,7 +4,10 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs
+import qs.lucidicons
+import qs.lucidosd as OSD
 import qs.lucidprefs as LP
+import qs.lucidui as UI
 
 PanelWindow {
     id: dockWindow
@@ -13,25 +16,98 @@ PanelWindow {
         active: dockWindow.visible
     }
 
+    PointerPoke {
+    }
+
     property bool morphing: false
     property bool closingFromHidden: false
-    readonly property bool dockBusy: dockWindow.menuOpen || dockWindow.dragging || (dockWindow.morphing && !dockWindow.launcherFromHidden && !dockWindow.closingFromHidden)
+    readonly property bool dockBusy: dockWindow.menuInDock || dockWindow.dragging || (dockWindow.morphing && !dockWindow.launcherFromHidden && !dockWindow.closingFromHidden)
     property bool slidingAway: false
-    readonly property bool heldByPointer: revealArea.containsMouse || (shellHover.hovered && !dockWindow.slidingAway)
+    readonly property bool heldByPointer: revealArea.containsMouse || restArea.containsMouse || (shellHover.hovered && !dockWindow.slidingAway)
     // on screen in its own right; a disabled dock never is
-    readonly property bool dockShown: Prefs.dockEnabled && (!dockWindow.hides || dockWindow.heldByPointer)
+    readonly property bool dockWanted: Prefs.dockOn && (!dockWindow.hides || dockWindow.heldByPointer || Edit.active)
+    // nor one stepping down for the osd's notch
+    readonly property bool dockShown: dockWindow.dockWanted && !dockWindow.yieldsToOsd
+    // shell.qml hands the osd over
+    property var osd: null
+    readonly property bool yieldsToOsd: !!dockWindow.osd && dockWindow.osd.holdsEdge && dockWindow.osd.screen === dockWindow.screen
+    // with both notches the dock turns into the osd's card itself. the osd hands
+    // itself over through stageOsd before it shows or goes
+    readonly property bool osdHosted: !!dockWindow.osd && dockWindow.osd.dockHosts && dockWindow.osd.cardVisible
+    // free to: notched, and nothing else holding it. the pointer on it is no hold:
+    // it turns into the card under the pointer and back. a fullscreen window covers
+    // the dock's layer but not the osd's, so over one the osd shows as its own card
+    readonly property bool canHostOsd: Prefs.dockOn && Prefs.dockNotch && !dockWindow.dockBusy && !Edit.active && !dockWindow.editDragging && !dockWindow.underFullscreen
+    readonly property bool underFullscreen: {
+        const m = Hyprland.monitorFor(dockWindow.screen);
+        return !!(m && m.activeWorkspace && m.activeWorkspace.hasFullscreen);
+    }
+    // a hidden dock the pointer brought up keeps its resting spot while it is the
+    // card, so a pointer still there has it back in place after
+    property bool osdPointerHold: false
+    // the track came up under a resting pointer: no reach for it until the pointer
+    // is off it once, or the card settled with the pointer elsewhere
+    property bool osdHoverStale: false
+    readonly property bool osdFaceHeld: !!dockWindow.osdFace && (dockWindow.osdFace.dragging || (dockWindow.osdFace.hovered && !dockWindow.osdHoverStale))
+    // still the card while it sinks back into hiding after it
+    property bool osdLeaving: false
+    readonly property bool osdShaped: dockWindow.osdHosted || dockWindow.osdLeaving
+    // came up from hiding already the card, so nothing on it morphs or fades
+    property bool osdRising: false
+    property bool osdMorphing: false
+    // the two faces hand over in turn rather than both half there: ms, scaled where used
+    property int osdFaceDelay: 0
+    property int osdFaceFade: 0
+    property int dockFaceDelay: 0
+    property int dockFaceFade: 200
+    readonly property int osdWidth: dockWindow.osd ? dockWindow.osd.targetWidth : 0
+    readonly property int osdHeight: dockWindow.osd ? dockWindow.osd.targetHeight : 0
+    readonly property var osdFace: osdFaceLoader.item
     // dynamic hiding only tucks the dock away while the workspace has windows
     readonly property bool hides: Prefs.dockAutoHide && (!Prefs.dockDynamicHide || dockWindow.dynamicHidden)
-    readonly property bool dockRevealed: dockWindow.dockShown || dockWindow.dockBusy
+    readonly property bool dockRevealed: dockWindow.dockShown || dockWindow.dockBusy || dockWindow.osdHosted
     property bool launcherFromHidden: false
-    readonly property bool renderAsNotch: Prefs.dockNotch || dockWindow.launcherFromHidden
+    // edit mode: the dock carried by its handle; pushed into the edge it notches,
+    // pulled out of it it floats again
+    property bool editDragging: false
+    property real editStart: 0
+    property real editMargin: 0
+    readonly property bool editNotch: dockWindow.editDragging && dockWindow.editMargin <= Theme.dp(2)
+    // with the bar on the bottom edge there is no dock, and the launcher stands on the
+    // bar: on a notch or full bar it rises out of it, putting out a strip to its width;
+    // over islands it floats a little above
+    // a fullscreen window hides the bar's layer, so there it comes out of the screen edge
+    readonly property bool onBar: {
+        const m = Hyprland.monitorFor(dockWindow.screen);
+        return Prefs.barHoldsBottom && !(m && m.activeWorkspace && m.activeWorkspace.hasFullscreen);
+    }
+    readonly property bool onFlushBar: dockWindow.onBar && Prefs.barFlush && dockWindow.launcherFromHidden
+    // floating over the bar there is no edge to sink behind, so going away it fades too
+    readonly property bool fadesOnBar: dockWindow.onBar && !dockWindow.onFlushBar
+    readonly property bool renderAsNotch: dockWindow.onBar ? dockWindow.onFlushBar : ((Prefs.dockNotch && (!dockWindow.editDragging || dockWindow.editNotch)) || dockWindow.launcherFromHidden || dockWindow.editNotch)
+    // the window ends on the bar's top, so going away it sinks into the bar
+    readonly property int barLift: dockWindow.onBar ? Prefs.effectiveBarTopMargin + Theme.dp(Prefs.barHeight) : 0
+    // a write to exclusiveZone puts exclusionMode back to Normal, so the mode is
+    // asked for again once a move onto or off the bar has settled
+    property int exclusionTick: 0
+    // where it stands in screen x and how far it has risen, for the bar to meet it;
+    // up until it has sunk out of sight, so the bar draws its strip only then
+    readonly property var barCover: dockWindow.onFlushBar && shell.visible ? ({
+        "l": (dockWindow.screen ? dockWindow.screen.width : dockWindow.width) / 2 - shell.width / 2,
+        "r": (dockWindow.screen ? dockWindow.screen.width : dockWindow.width) / 2 + shell.width / 2,
+        "up": dockWindow.dockRevealed || shell.height + shell.anchors.bottomMargin > 1
+    }) : null
+    // set by the bar: whether its own top runs on past each lower corner, so the
+    // corner curves into it; past the bar's end the bar's strip meets it square
+    property bool barUnderLeft: true
+    property bool barUnderRight: true
     // split: the launcher, the pins and the running apps on islands of their own, which
     // close up into one slab as the launcher grows out of them and part again after
     readonly property int splitPad: Theme.dp(10)
     readonly property int splitGap: Theme.dp(Prefs.dockSplitGap)
     // 1 while the islands stand apart, 0 once they are one slab
     property real seam: 0
-    readonly property bool splitWanted: Prefs.dockSplit && !dockWindow.menuOpen && !dockWindow.launcherFromHidden
+    readonly property bool splitWanted: Prefs.dockSplit && !dockWindow.menuInDock && !dockWindow.launcherFromHidden
     readonly property bool splitDrawn: Prefs.dockSplit && dockWindow.seam > 0.001
 
     onSplitWantedChanged: {
@@ -79,15 +155,38 @@ PanelWindow {
         easing.bezierCurve: Theme.easeEmphasizedAccel
     }
 
-    readonly property int placementMargin: dockWindow.launcherFromHidden ? 0 : Prefs.effectiveDockBottomMargin
-    readonly property real hiddenOffset: dockWindow.dockRevealed ? 0 : -(shell.implicitHeight + dockWindow.placementMargin - 1)
+    // floating over the bar, it keeps the pop-up distance from it
+    readonly property int placementMargin: dockWindow.onBar ? (dockWindow.onFlushBar ? 0 : Theme.dp(Prefs.barPopupGap)) : dockWindow.editDragging ? (dockWindow.editNotch ? 0 : Math.round(dockWindow.editMargin)) : (dockWindow.launcherFromHidden ? 0 : Prefs.effectiveDockBottomMargin)
+
+    // the prefs first, while the drag still holds the dock where it is
+    function commitEditPlacement() {
+        if (dockWindow.editNotch) {
+            if (!Prefs.dockNotch) {
+                Edit.dockFloatStyle = Prefs.dockStyle;
+                Prefs.dockStyle = "notch";
+            }
+        } else {
+            if (Prefs.dockNotch)
+                Prefs.dockStyle = Edit.dockFloatStyle || "island";
+
+            Prefs.dockBottomMargin = Math.max(0, Math.min(60, Math.round(dockWindow.editMargin / Theme.uiScale)));
+        }
+        dockWindow.editDragging = false;
+        Edit.dragging = false;
+    }
+    // wholly past the edge: a last row left on screen reads as a line. the blur
+    // region's intersect keeps an off-surface shell from frosting the whole layer
+    readonly property real hiddenOffset: dockWindow.dockRevealed ? 0 : -(shell.implicitHeight + dockWindow.placementMargin)
     // a disabled dock's panel exists only while the launcher is up or shrinking away
-    readonly property bool shellShown: Prefs.dockEnabled || dockWindow.menuOpen || dockWindow.morphing
+    readonly property bool shellShown: Prefs.dockOn || dockWindow.menuInDock || dockWindow.morphing
 
     onDockRevealedChanged: {
         if (dockWindow.dockRevealed) {
             dockWindow.slidingAway = false;
             slideAwayTimer.stop();
+            if (!dockWindow.menuInDock && !dockWindow.morphing && !dockWindow.dragging && !dockWindow.snapPlacement)
+                dockJelly.kickAfter(0.12, Math.round(Theme.durLong * 0.35));
+
         } else {
             dockWindow.slidingAway = true;
             slideAwayTimer.restart();
@@ -192,6 +291,31 @@ PanelWindow {
 
     property int shellResizeMs: Theme.ms(60)
     readonly property var morphCurve: [0.4, 0, 0.2, 1, 1, 1]
+    // the shell's resize curve: the launcher's morph, or the osd's
+    property var shellCurve: dockWindow.morphCurve
+    // the shell as painted, jelly and all, sides on whole pixels: a flare meeting
+    // one on a fractional line leaves a hairline of desktop between two soft edges
+    readonly property real rawPaintX: shell.x + dockJelly.shiftX
+    readonly property real rawPaintW: shell.width * dockJelly.xScale
+    readonly property real paintX: Math.round(dockWindow.rawPaintX)
+    readonly property real paintW: Math.round(dockWindow.rawPaintX + dockWindow.rawPaintW) - dockWindow.paintX
+    readonly property real paintSX: shell.width > 0 ? dockWindow.paintW / shell.width : 1
+    readonly property real paintY: shell.y + dockJelly.shiftY
+    readonly property real paintH: shell.height * dockJelly.yScale
+    // the edge blends beside a notch
+    readonly property int blendSize: dockWindow.renderAsNotch && shell.visible ? Theme.dp(Prefs.dockNotchFlare) : 0
+    // how far up the side the blends reach: no further than it runs straight. past
+    // where the top corner starts to round, the curve's tip would stand off it in
+    // a step, so a short card (the osd) takes them as quarter ellipses
+    readonly property int blendDepth: Math.max(0, Math.min(dockWindow.blendSize, Math.floor(dockWindow.paintH - shell.radius)))
+    readonly property real blendY: dockWindow.paintY + dockWindow.paintH - dockWindow.blendDepth
+
+    // a drag reads the shell's resting geometry, so nothing wobbles under one
+    onDraggingChanged: {
+        if (dockWindow.dragging)
+            dockJelly.rest();
+
+    }
 
     // the one way in from outside the dock — the launcher's modes are its
     // own search prefixes, so callers pass the prefix they want
@@ -207,24 +331,160 @@ PanelWindow {
     property var launcherScreen: null
     // dropped once the dock is back on, or once that display is unplugged:
     // a surface sent to a dead display is never drawn
-    readonly property var launcherPlacement: !Prefs.dockEnabled && dockWindow.launcherScreen && Quickshell.screens.indexOf(dockWindow.launcherScreen) >= 0 ? dockWindow.launcherScreen : null
+    readonly property var launcherPlacement: !Prefs.dockOn && dockWindow.launcherScreen && Quickshell.screens.indexOf(dockWindow.launcherScreen) >= 0 ? dockWindow.launcherScreen : null
 
     function aimLauncher() {
         if (dockWindow.menuOpen)
             return ;
 
-        dockWindow.launcherScreen = Prefs.dockEnabled ? null : Monitors.focusedScreen;
+        dockWindow.launcherScreen = Prefs.dockOn ? null : Monitors.focusedScreen;
     }
 
     function pulseMorph() {
         dockWindow.shellResizeMs = Theme.ms(480);
+        dockWindow.shellCurve = dockWindow.morphCurve;
+        dockWindow.dockFaceDelay = 0;
+        dockWindow.dockFaceFade = 200;
         dockWindow.morphing = true;
         morphTimer.restart();
+    }
+
+    function morphOsd(ms, curve) {
+        dockWindow.shellResizeMs = ms;
+        dockWindow.shellCurve = curve;
+        dockWindow.osdMorphing = true;
+        osdMorphTimer.interval = ms + Theme.ms(40);
+        osdMorphTimer.restart();
+    }
+
+    // the osd is about to show as the dock, or to leave it. the morph is set up
+    // here, before the shape changes: a Behavior reads its animation as it starts
+    function stageOsd(show) {
+        if (show === dockWindow.osdHosted)
+            return ;
+
+        osdLeave.stop();
+        dockWindow.osdLeaving = false;
+        if (show) {
+            dockWindow.osdHoverStale = dockWindow.heldByPointer;
+            dockWindow.osdPointerHold = dockWindow.heldByPointer && dockWindow.hides;
+            // on screen, or still sliding away, it morphs in place; tucked away it
+            // comes up already the card, on the dock's own way up
+            dockWindow.osdRising = !dockWindow.dockShown && !dockWindow.slidingAway;
+            dockWindow.osdFaceDelay = dockWindow.osdRising ? 0 : 100;
+            dockWindow.osdFaceFade = dockWindow.osdRising ? 0 : 150;
+            dockWindow.dockFaceDelay = 0;
+            dockWindow.dockFaceFade = 110;
+            if (!dockWindow.osdRising) {
+                dockWindow.morphOsd(Theme.durEnter, Theme.easeEmphasizedDecel);
+                dockJelly.kickAfter(0.1, Math.round(Theme.durEnter * 0.35));
+            }
+            return ;
+        }
+        // whatever else keeps it up keeps it there, so it turns back into the dock
+        // in place. otherwise it sinks as the card and turns back out of sight
+        if (dockWindow.dockShown || dockWindow.dockBusy) {
+            dockWindow.osdRising = false;
+            dockWindow.osdFaceDelay = 0;
+            dockWindow.osdFaceFade = 100;
+            dockWindow.dockFaceDelay = 90;
+            dockWindow.dockFaceFade = 200;
+            if (!dockWindow.menuInDock) {
+                dockWindow.morphOsd(Theme.durLong, dockWindow.morphCurve);
+                dockJelly.kickAfter(-0.1, Math.round(Theme.durLong * 0.85));
+            }
+        } else {
+            dockWindow.osdPointerHold = false;
+            dockWindow.osdLeaving = true;
+            osdLeave.restart();
+        }
+    }
+
+    // a step on the card it has turned into
+    function jiggle(amp) {
+        dockJelly.kick(amp);
+    }
+
+    // the card changing kind while the dock is it, volume to caps lock say
+    onOsdWidthChanged: if (dockWindow.osdShaped && !dockWindow.menuInDock)
+        dockWindow.morphOsd(Theme.durMedium, Theme.easeEmphasizedDecel)
+    onOsdHeightChanged: if (dockWindow.osdShaped && !dockWindow.menuInDock)
+        dockWindow.morphOsd(Theme.durMedium, Theme.easeEmphasizedDecel)
+
+    Timer {
+        id: osdMorphTimer
+
+        onTriggered: {
+            dockWindow.osdMorphing = false;
+            dockWindow.dockFaceDelay = 0;
+            dockWindow.dockFaceFade = 200;
+            if (!dockWindow.osdFace || !dockWindow.osdFace.hovered)
+                dockWindow.osdHoverStale = false;
+
+            if (!dockWindow.osdShaped)
+                dockWindow.osdPointerHold = false;
+
+            if (!dockWindow.morphing) {
+                dockWindow.shellResizeMs = Theme.ms(60);
+                dockWindow.shellCurve = dockWindow.morphCurve;
+            }
+        }
+    }
+
+    // down and out of sight: the dock again
+    Timer {
+        id: osdLeave
+
+        interval: Theme.durLong
+        onTriggered: {
+            dockWindow.osdFaceDelay = 0;
+            dockWindow.osdFaceFade = 0;
+            dockWindow.osdLeaving = false;
+            dockWindow.osdRising = false;
+        }
+    }
+
+    Connections {
+        function onHoveredChanged() {
+            if (!dockWindow.osdFace.hovered)
+                dockWindow.osdHoverStale = false;
+
+        }
+
+        target: dockWindow.osdFace
+        ignoreUnknownSignals: true
     }
 
     property bool snapPlacement: false
     property int contentFadeDelay: 0
     property bool menuOpen: false
+    // a bar's Start module linked to the Apps module (shell.qml hands it over) takes
+    // the launcher in the dock's stead, unless the dock's own button asked for it
+    property var barLauncher: null
+    property bool openedFromDock: false
+    // where it is this time. both from the same inputs, so they never disagree
+    readonly property bool menuInDock: dockWindow.menuOpen && (dockWindow.openedFromDock || !dockWindow.barLauncher)
+    readonly property var launcherHost: dockWindow.menuOpen && !dockWindow.openedFromDock ? dockWindow.barLauncher : null
+    // the module the face is lent to, from when it hosts until its panel has shut again
+    property var faceLent: null
+
+    onLauncherHostChanged: {
+        if (dockWindow.launcherHost)
+            dockWindow.faceLent = dockWindow.launcherHost;
+
+    }
+    // a Start module that stops hosting while open (unlinked, say) shuts it
+    onBarLauncherChanged: {
+        if (dockWindow.menuOpen && !dockWindow.openedFromDock)
+            dockWindow.menuOpen = false;
+
+    }
+
+    function returnFace(host) {
+        if (dockWindow.faceLent === host && dockWindow.launcherHost !== host)
+            dockWindow.faceLent = null;
+
+    }
     // the launcher face is ~64mb of delegates and nothing shows it until the
     // menu opens, so it is built on the first open and then kept
     property bool launcherBuilt: false
@@ -245,9 +505,8 @@ PanelWindow {
     onMenuOpenChanged: {
         if (dockWindow.menuOpen)
             dockWindow.launcherBuilt = true;
-
-        dockWindow.pulseMorph();
-        dockWindow.contentFadeDelay = dockWindow.menuOpen ? 190 : 0;
+        else
+            dockWindow.openedFromDock = false;
         powerDisarm.stop();
         dockWindow.armedPower = "";
         // window titles only reach lastIpcObject on a refresh, and search reads them
@@ -255,8 +514,38 @@ PanelWindow {
             toplevelRefresh.restart();
 
         if (dockWindow.menuOpen) {
-            // no dock on screen means it was opened from elsewhere, so it notches
-            dockWindow.launcherFromHidden = !dockWindow.dockShown;
+            // opened on the picker it was shut on: the mode stays the same, so
+            // onModeChanged never rescans, and the strip would be as it was left
+            if (dockWindow.pickerMode && Date.now() - wallpaperScanner.lastAsk > 400) {
+                dockWindow.syncStripToCurrent(true);
+                wallpaperScanner.scan();
+                dockWindow.wallpaperArmed = false;
+                wallpaperArmTimer.restart();
+            }
+        } else {
+            dockWindow.dropStaleTemps();
+            dockWindow.syncStripToCurrent();
+        }
+    }
+
+    // the dock grows into the launcher only while it is in the dock; lent to a bar
+    // module, the dock stays as it is
+    onMenuInDockChanged: {
+        if (dockWindow.menuInDock)
+            dockWindow.faceLent = null;
+
+        dockWindow.pulseMorph();
+        // the launcher's momentum carries it past and back; a dock on screen squashes
+        // as it lands, one tucked away has nowhere to land
+        if (dockWindow.menuInDock)
+            dockJelly.kickAfter(Math.min(0.045, Theme.dp(26) / Math.max(1, dockWindow.menuHeight)), Math.round(Theme.ms(480) * 0.68));
+        else if (!dockWindow.launcherFromHidden)
+            dockJelly.kickAfter(-0.12, Math.round(Theme.ms(480) * 0.85));
+        dockWindow.contentFadeDelay = dockWindow.menuInDock ? 190 : 0;
+        if (dockWindow.menuInDock) {
+            // no dock on screen means it was opened from elsewhere, so it notches.
+            // one only stepping down for the osd's notch is on its way back up
+            dockWindow.launcherFromHidden = !dockWindow.dockWanted;
             dockWindow.closingFromHidden = false;
             dockWindow.snapPlacement = true;
             snapClear.restart();
@@ -265,6 +554,21 @@ PanelWindow {
             hideAfterClose.restart();
         } else {
             dockWindow.launcherFromHidden = false;
+        }
+    }
+
+    // a wallpaper from outside the folder is listed only while it is on the
+    // desktop. once it is not, it goes while the picker is shut, so the next
+    // open never shows it, not even for a frame before the rescan lands
+    function dropStaleTemps() {
+        var models = [wallpapersModel, liveModel];
+        for (var m = 0; m < models.length; m++) {
+            for (var i = models[m].count - 1; i >= 0; i--) {
+                var row = models[m].get(i);
+                if (row.temp && row.path !== wallpaperState.current)
+                    models[m].remove(i);
+
+            }
         }
     }
 
@@ -282,9 +586,9 @@ PanelWindow {
         onTriggered: dockWindow.snapPlacement = false
     }
 
-    onMenuWidthChanged: if (dockWindow.menuOpen)
+    onMenuWidthChanged: if (dockWindow.menuInDock)
         dockWindow.pulseMorph()
-    onMenuHeightChanged: if (dockWindow.menuOpen)
+    onMenuHeightChanged: if (dockWindow.menuInDock)
         dockWindow.pulseMorph()
 
     Timer {
@@ -293,7 +597,9 @@ PanelWindow {
         interval: Theme.ms(520)
         onTriggered: {
             dockWindow.morphing = false;
-            dockWindow.shellResizeMs = Theme.ms(60);
+            if (!dockWindow.osdMorphing)
+                dockWindow.shellResizeMs = Theme.ms(60);
+
             dockWindow.closingFromHidden = false;
         }
     }
@@ -311,7 +617,7 @@ PanelWindow {
     readonly property bool dragging: pinnedRow.dragging || pinnedRow.sending || runningRow.dragging
     // an in-dock drag takes the whole window for input; a pin in the air to the desktop must
     // not, or the window (most of the screen's lower part) takes the drop instead of the desktop
-    readonly property bool maskWhole: (pinnedRow.dragging && !pinnedRow.sending) || runningRow.dragging
+    readonly property bool maskWhole: (pinnedRow.dragging && !pinnedRow.sending) || runningRow.dragging || dockWindow.editDragging
 
     readonly property var clientsData: {
         var out = [];
@@ -570,11 +876,6 @@ PanelWindow {
         "desc": "Lock, sleep, log out, reboot, power off",
         "glyph": DockIcons.power
     }, {
-        "id": "widgets",
-        "name": "Widget Panel",
-        "desc": "Drag clocks, meters and notes onto the desktop, or take them off",
-        "glyph": DockIcons.widgets
-    }, {
         "id": "keyboard",
         "name": "On-Screen Keyboard",
         "desc": "Type with the pointer when there is no keyboard",
@@ -594,6 +895,11 @@ PanelWindow {
         "name": "Search the Web",
         "desc": "Type ? and what you are looking for",
         "glyph": "travel_explore"
+    }, {
+        "id": "edit",
+        "name": "Edit Desktop",
+        "desc": "Move the bar's modules, restyle the bar and the dock, right on the desktop",
+        "glyph": "edit"
     }, {
         "id": "settings",
         "name": "Settings",
@@ -712,7 +1018,8 @@ PanelWindow {
     }
     property real resultsHeight: 0
     property int resultCount: 0
-    readonly property real menuContentMax: dockWindow.menuMaxHeight - dockWindow.panelPadding - Prefs.launcherChromeH
+    // two rows short of the surface's height, so the wallpaper tiles keep their room
+    readonly property real menuContentMax: dockWindow.menuMaxHeight - 2 * (Prefs.launcherRowOne + Prefs.launcherRowGap) - dockWindow.panelPadding - Prefs.launcherChromeH
     // with no rows the panel is as tall as the empty state, not a fixed floor that cut it
     readonly property real menuContentMin: dockWindow.resultsHeight > 0 || !launcherLoader.item ? Theme.dp(70) : Math.max(Theme.dp(70), launcherLoader.item.emptyHeight)
     readonly property real menuHeight: {
@@ -723,7 +1030,7 @@ PanelWindow {
         else if (dockWindow.mode === "clipboard")
             content = dockWindow.menuContentMax;
         else
-            content = Math.max(dockWindow.menuContentMin, Math.min(dockWindow.resultsHeight, dockWindow.menuContentMax));
+            content = Math.max(dockWindow.menuContentMin, dockWindow.resultsHeight);
         return Math.round(dockWindow.panelPadding + Prefs.launcherChromeH + content);
     }
 
@@ -776,6 +1083,13 @@ PanelWindow {
         return null;
     }
 
+    // the bar's apps module lists the same pins, by the same icons
+    readonly property var pinnedList: pinnedAdapter.pinnedApps
+
+    function iconFor(name) {
+        return IconTheme.resolve(name);
+    }
+
     // the bar's scratchpad stash goes through this so it shows the icons the dock shows
     function iconForClass(cls) {
         if (!cls || cls === "")
@@ -813,8 +1127,14 @@ PanelWindow {
             "running": opts.running === true,
             "disabled": opts.disabled === true,
             "selectable": opts.selectable !== false,
-            "payload": opts.payload || ""
+            "payload": opts.payload || "",
+            // the app's tile in lucid's icons, "" to keep its own
+            "appSlot": opts.appSlot || ""
         };
+    }
+
+    function slotOfApp(app) {
+        return app ? LucidIcons.appSlot(app.base, app.wmClass, app.iconName, app.name, app.cats) : "";
     }
 
     function headerRow(title) {
@@ -928,6 +1248,7 @@ PanelWindow {
     function rowForApp(app) {
         return dockWindow.makeRow("app", "app-" + app.name, app.name, Prefs.launcherAppDescriptions ? (app.desc || "") : "", {
             "iconName": app.iconName,
+            "appSlot": dockWindow.slotOfApp(app),
             "payload": app.command,
             "running": dockWindow.runningAppNames[app.name] === true
         });
@@ -1085,6 +1406,7 @@ PanelWindow {
             ws = ws.substring(8);
         return dockWindow.makeRow("window", "win-" + client.address, client.title && client.title !== "" ? client.title : name, ws !== "" ? name + " · " + ws : name, {
             "iconName": app ? app.iconName : client.class,
+            "appSlot": app ? dockWindow.slotOfApp(app) : LucidIcons.slotFor(client.class, client.class, ""),
             "payload": client.address
         });
     }
@@ -1093,6 +1415,7 @@ PanelWindow {
     function rowForAction(app, action, nested) {
         return dockWindow.makeRow("action", "act-" + app.name + "-" + action.name, action.name, nested ? "" : app.name, {
             "iconName": nested ? "" : app.iconName,
+            "appSlot": nested ? "" : dockWindow.slotOfApp(app),
             "glyph": nested ? "chevron_right" : "",
             "payload": JSON.stringify({
                 "app": app.name,
@@ -1467,13 +1790,14 @@ PanelWindow {
     }
 
     // must agree with LauncherList.rowHeight()
+    // a longer list ends with the row that passes the limit, whole: rows come in
+    // several heights, so no fixed height lands on the edge of one
     function measure(rows) {
         if (rows.length === 0)
             return 0;
 
-        // the loop adds one gap too many; the pad is the view's bottom margin
         var gap = Prefs.launcherRowGap;
-        var h = Prefs.launcherListPad - gap;
+        var h = 0;
         for (var i = 0; i < rows.length; i++) {
             if (rows[i].kind === "header")
                 h += Prefs.launcherRowHeader;
@@ -1481,9 +1805,13 @@ PanelWindow {
                 h += Prefs.launcherRowCalc;
             else
                 h += rows[i].subtitle !== "" ? Prefs.launcherRowTwo : Prefs.launcherRowOne;
+            if (h >= dockWindow.menuContentMax && rows[i].kind !== "header")
+                return h;
+
             h += gap;
         }
-        return h;
+        // that last gap was one too many; the pad is the view's bottom margin
+        return h - gap + Prefs.launcherListPad;
     }
 
     function hideResult(index) {
@@ -1612,8 +1940,9 @@ PanelWindow {
         } else if (id === "settings") {
             dockWindow.menuOpen = false;
             Prefs.settingsRequested("");
-        } else if (id === "widgets") {
-            dockWindow.openWidgetPanel();
+        } else if (id === "edit") {
+            dockWindow.menuOpen = false;
+            Edit.enter("");
         } else if (id === "emoji") {
             dockWindow.setSearchText(":");
         } else if (id === "run") {
@@ -1679,6 +2008,9 @@ PanelWindow {
 
         dockWindow.appliedWallpaper = path;
         wallpaperState.current = path;
+        if (!dockWindow.menuOpen)
+            dockWindow.dropStaleTemps();
+
         dockWindow.requestedWallpapers[path] = true;
         var cmd = [Quickshell.env("HOME") + "/.config/hypr/scripts/wallpaper/set-wallpaper.sh", path];
         var pos = dockWindow.screenFraction(origin);
@@ -1707,6 +2039,9 @@ PanelWindow {
         dockWindow.requestedWallpapers = {};
         dockWindow.appliedWallpaper = p;
         wallpaperState.current = p;
+        if (!dockWindow.menuOpen)
+            dockWindow.dropStaleTemps();
+
         dockWindow.syncStripToCurrent();
     }
 
@@ -1741,11 +2076,6 @@ PanelWindow {
         themeSwitchProbe.command = ["sh", "-c", "d=\"" + Prefs.wallpaperDirFor(id) + "\"; " + "[ -d \"$d\" ] && find \"$d\" -maxdepth 1 -type f \\( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \\) | sort | head -n1; true"];
         themeSwitchProbe.running = true;
         dockWindow.menuOpen = false;
-    }
-
-    function openWidgetPanel() {
-        dockWindow.menuOpen = false;
-        Widgets.openPanel(dockWindow.screen ? dockWindow.screen.name : "");
     }
 
     function openSession() {
@@ -1852,7 +2182,7 @@ PanelWindow {
         pinnedRow.bump(index);
     }
 
-    readonly property bool pointerOnDock: shellHover.hovered && !dockWindow.menuOpen
+    readonly property bool pointerOnDock: shellHover.hovered && !dockWindow.menuInDock
 
     readonly property int pinDropIndex: {
         if (runningRow.pinDragCenter < 0)
@@ -1915,6 +2245,19 @@ PanelWindow {
             return;
 
         dropResolver.resolve(unresolved, at);
+    }
+
+    // a pin dragged along the bar's apps module to another pin's place
+    function movePinned(appId, to) {
+        for (var i = 0; i < appListModel.count; i++) {
+            if (appListModel.get(i).appId.toLowerCase() === appId.toLowerCase()) {
+                if (i !== to && to >= 0 && to < appListModel.count) {
+                    appListModel.move(i, to, 1);
+                    dockWindow.persistOrder();
+                }
+                return;
+            }
+        }
     }
 
     function unpinApp(appId) {
@@ -2007,6 +2350,11 @@ PanelWindow {
     }
 
     function openContextMenu(item, appId, isPinned, command) {
+        // in edit mode a right click is for the dock's own options
+        if (Edit.active) {
+            dockWindow.editDock();
+            return ;
+        }
         var count = 0;
         for (var i = 0; i < dockWindow.clientsData.length; i++) {
             var c = dockWindow.clientsData[i];
@@ -2015,6 +2363,10 @@ PanelWindow {
 
         }
         contextMenu.openFor(item, appId, isPinned, command, count);
+    }
+
+    function editDock() {
+        Edit.openSheet("dock", "", "right", dockWindow.screen ? dockWindow.screen.name : "");
     }
 
     function handleContextAction(id) {
@@ -2046,10 +2398,18 @@ PanelWindow {
     // off for a beat when displays change, so a surface torn down with an
     // unplugged one is remapped rather than staying gone until a reload
     visible: Monitors.surfacesUp
-    margins.bottom: 0
-    exclusiveZone: (!Prefs.loaded || !Prefs.dockEnabled || Prefs.dockAutoHide) ? 0 : (shell.implicitHeight + Prefs.effectiveDockBottomMargin + Prefs.shellGap)
-    WlrLayershell.keyboardFocus: dockWindow.menuOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-    WlrLayershell.layer: dockWindow.menuOpen ? WlrLayer.Overlay : WlrLayer.Top
+    // on the bar the launcher keeps its own place by margin, over the bar's zone
+    margins.bottom: dockWindow.barLift
+    exclusionMode: (dockWindow.exclusionTick, Prefs.barHoldsBottom) ? ExclusionMode.Ignore : ExclusionMode.Normal
+    exclusiveZone: (!Prefs.loaded || !Prefs.dockOn || Prefs.dockAutoHide) ? 0 : (shell.implicitHeight + Prefs.effectiveDockBottomMargin + Prefs.shellGap)
+    onOnBarChanged: Qt.callLater(() => {
+        return dockWindow.exclusionTick++;
+    })
+    // the menu opening takes the keyboard outright, so what is typed lands in it
+    WlrLayershell.keyboardFocus: dockWindow.menuInDock ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    // over a fullscreen window hyprland fades the top layer out, so a closing
+    // launcher keeps the overlay until it has shrunk and gone down
+    WlrLayershell.layer: (dockWindow.menuInDock || dockWindow.morphing) ? WlrLayer.Overlay : WlrLayer.Top
     color: "transparent"
     implicitWidth: Math.max(dockWindow.maxDockWidth, dockWindow.menuWidth)
     implicitHeight: dockWindow.menuMaxHeight + dockWindow.dragHeadroom
@@ -2226,8 +2586,8 @@ PanelWindow {
     HyprlandFocusGrab {
         id: launcherGrab
 
-        windows: [dockWindow]
-        active: dockWindow.menuOpen && grabArm.armed
+        windows: [dockWindow].concat(Edit.active ? Edit.windows : [])
+        active: dockWindow.menuInDock && grabArm.armed
         onCleared: {
             if (grabArm.armed)
                 dockWindow.menuOpen = false;
@@ -2241,13 +2601,28 @@ PanelWindow {
         property bool armed: false
 
         interval: 250
-        running: dockWindow.menuOpen
+        running: dockWindow.menuInDock
         onTriggered: grabArm.armed = true
         onRunningChanged: {
             if (!grabArm.running)
                 grabArm.armed = false;
 
         }
+    }
+
+    // where the dock rests, while the pointer that brought it up has it turned
+    // into the osd's narrower card: still the dock's to the pointer
+    MouseArea {
+        id: restArea
+
+        x: Math.round((parent.width - shell.implicitWidth) / 2)
+        width: shell.implicitWidth
+        anchors.bottom: parent.bottom
+        height: shell.implicitHeight + dockWindow.placementMargin
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+        enabled: dockWindow.osdPointerHold && !dockWindow.osdLeaving
+        visible: restArea.enabled
     }
 
     // touching this strip reveals the dock
@@ -2260,8 +2635,8 @@ PanelWindow {
         height: dockWindow.dockRevealed ? dockWindow.placementMargin + Theme.dp(3) : Theme.dp(3)
         hoverEnabled: true
         acceptedButtons: Qt.NoButton
-        enabled: Prefs.dockEnabled && Prefs.dockAutoHide
-        visible: Prefs.dockEnabled && Prefs.dockAutoHide
+        enabled: Prefs.dockOn && Prefs.dockAutoHide
+        visible: Prefs.dockOn && Prefs.dockAutoHide
     }
 
     // both dock popups live in one layer window of their own: hyprland frosts
@@ -2274,10 +2649,10 @@ PanelWindow {
         readonly property real dockX: (dockOverlay.width - dockWindow.width) / 2
         readonly property real dockY: dockOverlay.height - dockWindow.height
         readonly property var card: contextMenu.menuVisible ? contextMenu : (stackPopup.popupVisible ? stackPopup : null)
-        readonly property real cx: dockOverlay.card ? Math.ceil(dockOverlay.card.cardX - 0.002) : 0
-        readonly property real cy: dockOverlay.card ? Math.ceil(dockOverlay.card.cardY - 0.002) : 0
-        readonly property real cw: dockOverlay.card ? Math.max(0, Math.floor(dockOverlay.card.cardX + (contextMenu.menuVisible ? contextMenu.cardW : stackPopup.cardW2) + 0.002) - dockOverlay.cx) : 0
-        readonly property real ch: dockOverlay.card ? Math.max(0, Math.floor(dockOverlay.card.cardY + (contextMenu.menuVisible ? contextMenu.cardH : stackPopup.cardH2) + 0.002) - dockOverlay.cy) : 0
+        readonly property real cx: dockOverlay.card ? Math.ceil(dockOverlay.card.paintX - 0.002) : 0
+        readonly property real cy: dockOverlay.card ? Math.ceil(dockOverlay.card.paintY - 0.002) : 0
+        readonly property real cw: dockOverlay.card ? Math.max(0, Math.floor(dockOverlay.card.paintX + dockOverlay.card.paintW + 0.002) - dockOverlay.cx) : 0
+        readonly property real ch: dockOverlay.card ? Math.max(0, Math.floor(dockOverlay.card.paintY + dockOverlay.card.paintH + 0.002) - dockOverlay.cy) : 0
 
         screen: dockWindow.screen
         color: "transparent"
@@ -2487,7 +2862,7 @@ PanelWindow {
     Process {
         id: appScanner
 
-        command: ["sh", "-c", "for d in \"$HOME/.local/share/applications\" \"$HOME/.local/share/flatpak/exports/share/applications\" /var/lib/flatpak/exports/share/applications /usr/local/share/applications /usr/share/applications /var/lib/snapd/desktop/applications; do [ -d \"$d\" ] && find \"$d\" -maxdepth 1 -name '*.desktop' -print0; done | awk -v RS='\\0' -F/ '!seen[$NF]++ { printf \"%s%c\", $0, 0 }' | xargs -0 -r awk -v de=\"${XDG_CURRENT_DESKTOP:-Hyprland}\" 'function clean(v) { gsub(/\\|/, \" \", v); gsub(/\\r/, \"\", v); return v } function inde(l,   i, j, n, m, a, b) { n = split(l, a, \";\"); m = split(de, b, \":\"); for (i = 1; i <= n; i++) { if (a[i] == \"\") continue; for (j = 1; j <= m; j++) if (a[i] == b[j]) return 1 } return 0 } function flush(   n, e, ids, na, k, id, ae, al) { n = clean(name); e = clean(ex); if (nodisp || hidden) return; if (type != \"\" && type != \"Application\") return; if (only != \"\" && !inde(only)) return; if (notin != \"\" && inde(notin)) return; if (n == \"\" || e == \"\") return; gsub(/ ?%[a-zA-Z]/, \"\", e); sub(/[ \\t]+$/, \"\", e); if (term == \"true\") e = \"kitty -e \" e; al = \"\"; na = split(actlist, ids, \";\"); for (k = 1; k <= na; k++) { id = ids[k]; if (id == \"\" || !(id in AN) || !(id in AE)) continue; ae = clean(AE[id]); gsub(/ ?%[a-zA-Z]/, \"\", ae); sub(/[ \\t]+$/, \"\", ae); if (ae == \"\") continue; if (term == \"true\") ae = \"kitty -e \" ae; al = al (al == \"\" ? \"\" : \"\\036\") clean(AN[id]) \"\\037\" ae } print n \"|\" clean(icon) \"|\" clean(kw \" \" gen \" \" com \" \" cats) \"|\" e \"|\" clean(wm) \"|\" base \"|\" al \"|\" clean(com != \"\" ? com : gen) } BEGINFILE { name=\"\"; icon=\"\"; ex=\"\"; kw=\"\"; gen=\"\"; com=\"\"; cats=\"\"; wm=\"\"; type=\"\"; term=\"\"; only=\"\"; notin=\"\"; nodisp=0; hidden=0; insec=0; actlist=\"\"; act=\"\"; delete AN; delete AE; base=FILENAME; sub(/.*\\//, \"\", base); sub(/\\.desktop$/, \"\", base) } /^[ \\t]*\\[/ { insec = ($0 ~ /^\\[Desktop Entry\\]/) ? 1 : 0; act = \"\"; if ($0 ~ /^\\[Desktop Action /) { act = $0; sub(/^\\[Desktop Action /, \"\", act); sub(/\\].*$/, \"\", act) } next } act != \"\" && /^Name=/ { if (!(act in AN)) AN[act] = substr($0, 6); next } act != \"\" && /^Exec=/ { if (!(act in AE)) AE[act] = substr($0, 6); next } !insec { next } /^Actions=/ { if (actlist == \"\") actlist = substr($0, 9) } /^Name=/ { if (name == \"\") name = substr($0, 6) } /^Icon=/ { if (icon == \"\") icon = substr($0, 6) } /^Exec=/ { if (ex == \"\") ex = substr($0, 6) } /^Keywords=/ { if (kw == \"\") { kw = substr($0, 10); gsub(/;/, \" \", kw) } } /^GenericName=/ { if (gen == \"\") gen = substr($0, 13) } /^Comment=/ { if (com == \"\") com = substr($0, 9) } /^Categories=/ { if (cats == \"\") { cats = substr($0, 12); gsub(/;/, \" \", cats) } } /^StartupWMClass=/ { if (wm == \"\") wm = substr($0, 16) } /^Type=/ { if (type == \"\") type = substr($0, 6) } /^Terminal=/ { if (term == \"\") term = substr($0, 10) } /^OnlyShowIn=/ { if (only == \"\") only = substr($0, 12) } /^NotShowIn=/ { if (notin == \"\") notin = substr($0, 11) } /^NoDisplay=true/ { nodisp = 1 } /^Hidden=true/ { hidden = 1 } ENDFILE { flush() }'"]
+        command: ["sh", "-c", "for d in \"$HOME/.local/share/applications\" \"$HOME/.local/share/flatpak/exports/share/applications\" /var/lib/flatpak/exports/share/applications /usr/local/share/applications /usr/share/applications /var/lib/snapd/desktop/applications; do [ -d \"$d\" ] && find \"$d\" -maxdepth 1 -name '*.desktop' -print0; done | awk -v RS='\\0' -F/ '!seen[$NF]++ { printf \"%s%c\", $0, 0 }' | xargs -0 -r awk -v de=\"${XDG_CURRENT_DESKTOP:-Hyprland}\" 'function clean(v) { gsub(/\\|/, \" \", v); gsub(/\\r/, \"\", v); return v } function inde(l,   i, j, n, m, a, b) { n = split(l, a, \";\"); m = split(de, b, \":\"); for (i = 1; i <= n; i++) { if (a[i] == \"\") continue; for (j = 1; j <= m; j++) if (a[i] == b[j]) return 1 } return 0 } function flush(   n, e, ids, na, k, id, ae, al) { n = clean(name); e = clean(ex); if (nodisp || hidden) return; if (type != \"\" && type != \"Application\") return; if (only != \"\" && !inde(only)) return; if (notin != \"\" && inde(notin)) return; if (n == \"\" || e == \"\") return; gsub(/ ?%[a-zA-Z]/, \"\", e); sub(/[ \\t]+$/, \"\", e); if (term == \"true\") e = \"kitty -e \" e; al = \"\"; na = split(actlist, ids, \";\"); for (k = 1; k <= na; k++) { id = ids[k]; if (id == \"\" || !(id in AN) || !(id in AE)) continue; ae = clean(AE[id]); gsub(/ ?%[a-zA-Z]/, \"\", ae); sub(/[ \\t]+$/, \"\", ae); if (ae == \"\") continue; if (term == \"true\") ae = \"kitty -e \" ae; al = al (al == \"\" ? \"\" : \"\\036\") clean(AN[id]) \"\\037\" ae } print n \"|\" clean(icon) \"|\" clean(kw \" \" gen \" \" com \" \" cats) \"|\" e \"|\" clean(wm) \"|\" base \"|\" al \"|\" clean(com != \"\" ? com : gen) \"|\" clean(cats) } BEGINFILE { name=\"\"; icon=\"\"; ex=\"\"; kw=\"\"; gen=\"\"; com=\"\"; cats=\"\"; wm=\"\"; type=\"\"; term=\"\"; only=\"\"; notin=\"\"; nodisp=0; hidden=0; insec=0; actlist=\"\"; act=\"\"; delete AN; delete AE; base=FILENAME; sub(/.*\\//, \"\", base); sub(/\\.desktop$/, \"\", base) } /^[ \\t]*\\[/ { insec = ($0 ~ /^\\[Desktop Entry\\]/) ? 1 : 0; act = \"\"; if ($0 ~ /^\\[Desktop Action /) { act = $0; sub(/^\\[Desktop Action /, \"\", act); sub(/\\].*$/, \"\", act) } next } act != \"\" && /^Name=/ { if (!(act in AN)) AN[act] = substr($0, 6); next } act != \"\" && /^Exec=/ { if (!(act in AE)) AE[act] = substr($0, 6); next } !insec { next } /^Actions=/ { if (actlist == \"\") actlist = substr($0, 9) } /^Name=/ { if (name == \"\") name = substr($0, 6) } /^Icon=/ { if (icon == \"\") icon = substr($0, 6) } /^Exec=/ { if (ex == \"\") ex = substr($0, 6) } /^Keywords=/ { if (kw == \"\") { kw = substr($0, 10); gsub(/;/, \" \", kw) } } /^GenericName=/ { if (gen == \"\") gen = substr($0, 13) } /^Comment=/ { if (com == \"\") com = substr($0, 9) } /^Categories=/ { if (cats == \"\") { cats = substr($0, 12); gsub(/;/, \" \", cats) } } /^StartupWMClass=/ { if (wm == \"\") wm = substr($0, 16) } /^Type=/ { if (type == \"\") type = substr($0, 6) } /^Terminal=/ { if (term == \"\") term = substr($0, 10) } /^OnlyShowIn=/ { if (only == \"\") only = substr($0, 12) } /^NotShowIn=/ { if (notin == \"\") notin = substr($0, 11) } /^NoDisplay=true/ { nodisp = 1 } /^Hidden=true/ { hidden = 1 } ENDFILE { flush() }'"]
 
         stdout: StdioCollector {
             onStreamFinished: {
@@ -2534,10 +2909,15 @@ PanelWindow {
                         "base": p[5],
                         "actions": actions,
                         // the Comment, or the GenericName without one; never the name again
-                        "desc": p.length > 7 && p[7].toLowerCase() !== key ? p[7] : ""
+                        "desc": p.length > 7 && p[7].toLowerCase() !== key ? p[7] : "",
+                        // what kind of app it is, for lucid's icons when no table knows it
+                        "cats": p.length > 8 ? p[8].split(" ").filter(function(c) {
+                            return c !== "";
+                        }) : []
                     });
                 }
                 dockWindow.scannedApps = arr;
+                LucidIcons.catalog = arr;
                 var names = {};
                 for (var n = 0; n < arr.length; n++) names[arr[n].base] = arr[n].name
                 Prefs.launcherAppNames = names;
@@ -2655,14 +3035,20 @@ PanelWindow {
         // a scan asked for while one runs waits for it: stopping one cut its
         // output short, which read as an empty folder and put up the fallback
         property bool again: false
+        // when the last was asked for, so an open right after a mode change skips its own
+        property double lastAsk: 0
 
         function scan(applyFallback) {
+            wallpaperScanner.lastAsk = Date.now();
             wallpaperScanner.applyFallbackIfEmpty = applyFallback !== false;
             if (wallpaperScanner.running) {
                 wallpaperScanner.again = true;
                 return ;
             }
-            wallpaperScanner.command = [wallpaperScanner.script, Prefs.wallpaperDir].concat(Prefs.liveWallpapers ? ["live"] : []);
+            // the wallpaper in use goes along: one from outside the folder (lumen's
+            // "set as wallpaper") is listed too while it is in use, marked temp
+            var inUse = wallpaperState.current || dockWindow.currentWallpaperPath();
+            wallpaperScanner.command = [wallpaperScanner.script, Prefs.wallpaperDir].concat(Prefs.liveWallpapers ? ["live"] : []).concat(inUse !== "" ? ["--also", inUse] : []);
             wallpaperScanner.running = true;
         }
 
@@ -2679,7 +3065,7 @@ PanelWindow {
         function fill(model, rows) {
             var same = rows.length === model.count;
             for (var j = 0; same && j < rows.length; j++) {
-                same = model.get(j).path === rows[j].path;
+                same = model.get(j).path === rows[j].path && model.get(j).temp === rows[j].temp;
             }
             if (same) {
                 for (var m = 0; m < rows.length; m++) {
@@ -2696,7 +3082,8 @@ PanelWindow {
                 model.append({
                     "path": rows[r].path,
                     "name": dot > 0 ? base.substring(0, dot) : base,
-                    "thumb": rows[r].thumb
+                    "thumb": rows[r].thumb,
+                    "temp": rows[r].temp
                 });
             }
             return true;
@@ -2704,8 +3091,8 @@ PanelWindow {
 
         stdout: StdioCollector {
             onStreamFinished: {
-                // path, the small copy the strip decodes ("" until it exists), and
-                // "video" for a live wallpaper
+                // path, the small copy the strip decodes ("" until it exists),
+                // "video" for a live wallpaper, and "temp" for one from outside
                 var pictures = [];
                 var videos = [];
                 var lines = text.split("\n");
@@ -2715,7 +3102,8 @@ PanelWindow {
                     if (p !== "")
                         (cols.length > 2 && cols[2].trim() === "video" ? videos : pictures).push({
                         "path": p,
-                        "thumb": cols.length > 1 ? cols[1].trim() : ""
+                        "thumb": cols.length > 1 ? cols[1].trim() : "",
+                        "temp": cols.length > 3 && cols[3].trim() === "temp"
                     });
 
                 }
@@ -2868,25 +3256,50 @@ PanelWindow {
         property bool shellReady: false
 
         visible: dockWindow.shellShown
-        clip: dockWindow.menuOpen || dockWindow.morphing
+        opacity: dockWindow.fadesOnBar && !dockWindow.dockRevealed ? 0 : 1
+        clip: dockWindow.menuInDock || dockWindow.morphing || dockWindow.osdMorphing
         anchors.bottom: parent.bottom
         anchors.bottomMargin: dockWindow.hiddenOffset + dockWindow.placementMargin
         anchors.horizontalCenter: parent.horizontalCenter
         implicitWidth: dockFace.implicitWidth
         implicitHeight: dockWindow.iconSlot + Theme.dp(20)
-        width: dockWindow.menuOpen ? dockWindow.menuWidth : shell.implicitWidth
-        height: dockWindow.menuOpen ? dockWindow.menuHeight : shell.implicitHeight
+        width: dockWindow.menuInDock ? dockWindow.menuWidth : (dockWindow.osdShaped ? dockWindow.osdWidth : shell.implicitWidth)
+        height: dockWindow.menuInDock ? dockWindow.menuHeight : (dockWindow.osdShaped ? dockWindow.osdHeight : shell.implicitHeight)
         radius: Math.min(Theme.rad(Prefs.dockRadius), Math.round(Theme.pill(shell.height)))
         // split, the islands below paint it
         color: dockWindow.splitDrawn ? "transparent" : Theme.bg
         // corners meeting the screen edge square off in notch mode
         bottomLeftRadius: dockWindow.renderAsNotch ? 0 : shell.radius
         bottomRightRadius: dockWindow.renderAsNotch ? 0 : shell.radius
+        readonly property bool jellyWobbling: dockJelly.wobbling
+        transform: [
+            // held at its bottom edge, which a notch shares with the screen
+            Jelly {
+                id: dockJelly
+
+                target: shell
+                anchorY: 1
+                frequency: shell.height > shell.implicitHeight + 1 ? 3.2 : 4.6
+            },
+            Scale {
+                origin.x: dockJelly.shiftX
+                xScale: dockWindow.rawPaintW > 0 ? dockWindow.paintW / dockWindow.rawPaintW : 1
+            },
+            Translate {
+                x: dockWindow.paintX - dockWindow.rawPaintX
+            }
+        ]
 
         Component.onCompleted: readyTimer.start()
 
         HoverHandler {
             id: shellHover
+        }
+
+        TapHandler {
+            enabled: Edit.active && !dockWindow.menuInDock
+            acceptedButtons: Qt.RightButton
+            onTapped: dockWindow.editDock()
         }
 
         Timer {
@@ -2896,8 +3309,18 @@ PanelWindow {
             onTriggered: shell.shellReady = true
         }
 
+        Behavior on opacity {
+            enabled: dockWindow.fadesOnBar
+
+            NumberAnimation {
+                duration: Theme.barMs(180)
+                easing.type: Easing.OutCubic
+            }
+
+        }
+
         Behavior on anchors.bottomMargin {
-            enabled: !dockWindow.snapPlacement
+            enabled: !dockWindow.snapPlacement && !dockWindow.editDragging
 
             NumberAnimation {
                 duration: Theme.durLong
@@ -2908,12 +3331,12 @@ PanelWindow {
         }
 
         Behavior on width {
-            enabled: shell.shellReady && dockWindow.morphing
+            enabled: shell.shellReady && (dockWindow.morphing || dockWindow.osdMorphing)
 
             NumberAnimation {
                 duration: dockWindow.shellResizeMs
                 easing.type: Easing.Bezier
-                easing.bezierCurve: dockWindow.morphCurve
+                easing.bezierCurve: dockWindow.shellCurve
             }
 
         }
@@ -2924,7 +3347,7 @@ PanelWindow {
             NumberAnimation {
                 duration: dockWindow.shellResizeMs
                 easing.type: Easing.Bezier
-                easing.bezierCurve: dockWindow.morphCurve
+                easing.bezierCurve: dockWindow.shellCurve
             }
 
         }
@@ -3019,7 +3442,7 @@ PanelWindow {
         DropArea {
             anchors.fill: parent
             keys: ["text/uri-list"]
-            enabled: !dockWindow.menuOpen && Prefs.dockEnabled
+            enabled: !dockWindow.menuInDock && Prefs.dockOn
 
             onEntered: (drag) => {
                 if (dockWindow.localPaths(drag.urls).length === 0) {
@@ -3054,16 +3477,26 @@ PanelWindow {
             implicitWidth: iconRow.implicitWidth + (Prefs.dockSplit ? dockWindow.splitPad * 2 : Theme.dp(24))
             width: shell.implicitWidth
             height: shell.implicitHeight
-            anchors.left: parent.left
+            // centred while the shell is narrower, as it is on its way to the osd's
+            // card. an x rather than a left margin: the anchor reran it as the
+            // shell resized and looped
+            x: Math.min(0, (shell.width - shell.implicitWidth) / 2)
             anchors.bottom: parent.bottom
-            opacity: (dockWindow.menuOpen || dockWindow.launcherFromHidden) ? 0 : 1
+            opacity: (dockWindow.menuInDock || dockWindow.launcherFromHidden || dockWindow.osdShaped) ? 0 : 1
             visible: dockFace.opacity > 0
 
             Behavior on opacity {
-                enabled: !dockWindow.launcherFromHidden
+                enabled: !dockWindow.launcherFromHidden && !dockWindow.osdRising
 
-                NumberAnimation {
-                    duration: Theme.ms(200)
+                SequentialAnimation {
+                    PauseAnimation {
+                        duration: Theme.ms(dockWindow.dockFaceDelay)
+                    }
+
+                    NumberAnimation {
+                        duration: Theme.ms(dockWindow.dockFaceFade)
+                    }
+
                 }
 
             }
@@ -3082,16 +3515,24 @@ PanelWindow {
                     displayName: "Launcher"
                     isToggle: true
                     pointerInside: dockWindow.pointerOnDock
-                    toggleActive: dockWindow.menuOpen
+                    toggleActive: dockWindow.menuInDock
                     iconContent: Component {
-                        LP.LucidaMark {
+                        UI.LauncherGrid {
+                            anchors.fill: parent
+                            lit: launcherItem.hovered || dockWindow.menuInDock
                         }
 
                     }
                     onRequestToggle: {
+                        // open in a bar's Start module, it comes down here instead
+                        if (dockWindow.launcherHost) {
+                            dockWindow.openedFromDock = true;
+                            return ;
+                        }
                         if (!dockWindow.menuOpen)
                             dockWindow.setSearchText("");
 
+                        dockWindow.openedFromDock = !dockWindow.menuOpen;
                         dockWindow.aimLauncher();
                         dockWindow.menuOpen = !dockWindow.menuOpen;
                     }
@@ -3179,6 +3620,39 @@ PanelWindow {
 
         }
 
+        // the osd, while the dock is its card. built only where that can happen
+        Loader {
+            id: osdFaceLoader
+
+            active: !!dockWindow.osd && ((Prefs.osdDockMorph && Prefs.osdNotch && Prefs.dockNotch) || dockWindow.osdShaped)
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            width: dockWindow.osdShaped ? shell.width : dockWindow.osdWidth
+            height: dockWindow.osdShaped ? shell.height : dockWindow.osdHeight
+            opacity: dockWindow.osdShaped ? 1 : 0
+            visible: osdFaceLoader.opacity > 0
+
+            sourceComponent: OSD.OsdFace {
+                osd: dockWindow.osd
+                live: osdFaceLoader.visible
+            }
+
+            Behavior on opacity {
+                SequentialAnimation {
+                    PauseAnimation {
+                        duration: Theme.ms(dockWindow.osdFaceDelay)
+                    }
+
+                    NumberAnimation {
+                        duration: Theme.ms(dockWindow.osdFaceFade)
+                    }
+
+                }
+
+            }
+
+        }
+
         Loader {
             id: launcherLoader
 
@@ -3186,9 +3660,9 @@ PanelWindow {
             width: dockWindow.menuWidth - dockWindow.panelPadding
             height: dockWindow.menuHeight - dockWindow.panelPadding
             anchors.centerIn: parent
-            opacity: dockWindow.menuOpen ? 1 : 0
+            opacity: dockWindow.menuInDock ? 1 : 0
             // visible at open so focus lands before the fade; opacity keeps it through the close fade
-            visible: dockWindow.menuOpen || launcherLoader.opacity > 0
+            visible: dockWindow.menuInDock || launcherLoader.opacity > 0
 
             sourceComponent: LauncherFace {
                 targetWidth: dockWindow.menuWidth - dockWindow.panelPadding
@@ -3222,10 +3696,6 @@ PanelWindow {
                     if (m === "power") {
                         dockWindow.menuOpen = false;
                         dockWindow.openSession();
-                        return ;
-                    }
-                    if (m === "widgets") {
-                        dockWindow.openWidgetPanel();
                         return ;
                     }
                     dockWindow.setSearchText(dockWindow.prefixFor(m));
@@ -3281,6 +3751,39 @@ PanelWindow {
 
     }
 
+    // the face goes where the launcher is shown, and stays with a bar module until
+    // its panel has shut
+    Binding {
+        target: launcherLoader.item
+        property: "parent"
+        value: dockWindow.faceLent && dockWindow.faceLent.faceSlot ? dockWindow.faceLent.faceSlot : launcherLoader
+        when: launcherLoader.item !== null
+        restoreMode: Binding.RestoreNone
+    }
+
+    // edit mode: an outline along the dock's own edge, and a handle above it to carry it up or down
+    DockEditOutline {
+        dock: dockWindow
+        shellItem: shell
+        islands: [islandL, islandP, islandR]
+        hot: shellHover.hovered || editHandle.hot
+    }
+
+    DockEditHandle {
+        id: editHandle
+
+        dock: dockWindow
+        shellItem: shell
+    }
+
+    Connections {
+        function onLauncherRequested() {
+            dockWindow.openLauncher("");
+        }
+
+        target: Edit
+    }
+
     Rectangle {
         visible: Prefs.debugRegions
         x: 0
@@ -3305,13 +3808,24 @@ PanelWindow {
     }
 
     mask: Region {
-        x: dockWindow.maskWhole ? 0 : shell.x
-        y: dockWindow.maskWhole ? 0 : shell.y
-        width: dockWindow.maskWhole ? dockWindow.width : (dockWindow.shellShown ? shell.width : 0)
-        height: dockWindow.maskWhole ? dockWindow.height : (dockWindow.shellShown ? shell.height : 0)
+        x: dockWindow.maskWhole ? 0 : dockWindow.paintX
+        y: dockWindow.maskWhole ? 0 : dockWindow.paintY
+        width: dockWindow.maskWhole ? dockWindow.width : (dockWindow.shellShown ? dockWindow.paintW : 0)
+        height: dockWindow.maskWhole ? dockWindow.height : (dockWindow.shellShown ? dockWindow.paintH : 0)
 
         Region {
             item: revealArea.enabled ? revealArea : null
+        }
+
+        Region {
+            item: restArea.enabled ? restArea : null
+        }
+
+        Region {
+            x: editHandle.x
+            y: editHandle.y
+            width: editHandle.shown ? editHandle.width : 0
+            height: editHandle.shown ? editHandle.height : 0
         }
 
     }
@@ -3325,17 +3839,18 @@ PanelWindow {
             readonly property bool isRight: index === 1
 
             size: Theme.dp(Prefs.dockNotchFlare)
+            depth: Math.max(0, Math.min(size, Math.floor(dockWindow.paintH - shell.radius)))
             mirrored: isRight
-            x: isRight ? shell.x + shell.width : shell.x - width
-            y: shell.y + shell.height - height
+            x: isRight ? dockWindow.paintX + dockWindow.paintW : dockWindow.paintX - width
+            y: dockWindow.paintY + dockWindow.paintH - height
             z: shell.z
-            visible: dockWindow.renderAsNotch && shell.visible
+            visible: dockWindow.renderAsNotch && shell.visible && (isRight ? dockWindow.barUnderRight : dockWindow.barUnderLeft)
         }
 
     }
 
 
-    BackgroundEffect.blurRegion: (Theme.blurAmount > 0 && shell.shellReady && dockWindow.shellShown) ? dockBlurRegion : null
+    BackgroundEffect.blurRegion: (Theme.blurAmount > 0 && shell.shellReady && dockWindow.shellShown && shell.opacity > 0.5) ? dockBlurRegion : null
 
     function regionLo(v) {
         return Math.ceil(v - 0.002);
@@ -3351,23 +3866,45 @@ PanelWindow {
     Region {
         id: dockBlurRegion
 
+        // the shell (the osd too, while it is the card) pulled in a pixel along its
+        // curved corners only: the region is hard-edged, and kept to the painted
+        // curve it frosts the curve's antialiasing, a ragged rim. two bands put the
+        // flat edges back at full extent
+        readonly property real topIn: shell.radius
+        readonly property real bottomIn: Math.max(shell.bottomLeftRadius, shell.bottomRightRadius)
+        readonly property real sideIn: Math.max(shell.radius, dockBlurRegion.bottomIn)
+
         intersection: Intersection.Intersect
 
         Region {
-            x: dockWindow.regionLo(shell.x)
-            y: dockWindow.regionLo(shell.y)
-            width: dockWindow.splitDrawn ? 0 : Math.max(0, dockWindow.regionHi(shell.x + shell.width) - dockWindow.regionLo(shell.x))
-            height: Math.max(0, dockWindow.regionHi(shell.y + shell.height) - dockWindow.regionLo(shell.y))
-            radius: shell.radius
-            bottomLeftRadius: shell.bottomLeftRadius
-            bottomRightRadius: shell.bottomRightRadius
+            x: dockWindow.regionLo(dockWindow.paintX + 1)
+            y: dockWindow.regionLo(dockWindow.paintY + 1)
+            width: dockWindow.splitDrawn ? 0 : Math.max(0, dockWindow.regionHi(dockWindow.paintX + dockWindow.paintW - 1) - dockWindow.regionLo(dockWindow.paintX + 1))
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + dockWindow.paintH - 1) - dockWindow.regionLo(dockWindow.paintY + 1))
+            radius: Math.max(0, shell.radius - 1)
+            bottomLeftRadius: Math.max(0, shell.bottomLeftRadius - 1)
+            bottomRightRadius: Math.max(0, shell.bottomRightRadius - 1)
         }
 
         Region {
-            x: dockWindow.regionLo(shell.x + islandL.x)
-            y: dockWindow.regionLo(shell.y + islandL.y)
-            width: islandL.visible ? Math.max(0, dockWindow.regionHi(shell.x + islandL.x + islandL.width) - dockWindow.regionLo(shell.x + islandL.x)) : 0
-            height: Math.max(0, dockWindow.regionHi(shell.y + islandL.y + islandL.height) - dockWindow.regionLo(shell.y + islandL.y))
+            x: dockWindow.regionLo(dockWindow.paintX + dockBlurRegion.sideIn)
+            y: dockWindow.regionLo(dockWindow.paintY)
+            width: dockWindow.splitDrawn ? 0 : Math.max(0, dockWindow.regionHi(dockWindow.paintX + dockWindow.paintW - dockBlurRegion.sideIn) - dockWindow.regionLo(dockWindow.paintX + dockBlurRegion.sideIn))
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + dockWindow.paintH) - dockWindow.regionLo(dockWindow.paintY))
+        }
+
+        Region {
+            x: dockWindow.regionLo(dockWindow.paintX)
+            y: dockWindow.regionLo(dockWindow.paintY + dockBlurRegion.topIn)
+            width: dockWindow.splitDrawn ? 0 : Math.max(0, dockWindow.regionHi(dockWindow.paintX + dockWindow.paintW) - dockWindow.regionLo(dockWindow.paintX))
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + dockWindow.paintH - dockBlurRegion.bottomIn) - dockWindow.regionLo(dockWindow.paintY + dockBlurRegion.topIn))
+        }
+
+        Region {
+            x: dockWindow.regionLo(dockWindow.paintX + islandL.x * dockWindow.paintSX)
+            y: dockWindow.regionLo(dockWindow.paintY + islandL.y * dockJelly.yScale)
+            width: islandL.visible ? Math.max(0, dockWindow.regionHi(dockWindow.paintX + (islandL.x + islandL.width) * dockWindow.paintSX) - dockWindow.regionLo(dockWindow.paintX + islandL.x * dockWindow.paintSX)) : 0
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + (islandL.y + islandL.height) * dockJelly.yScale) - dockWindow.regionLo(dockWindow.paintY + islandL.y * dockJelly.yScale))
             topLeftRadius: islandL.topLeftRadius
             topRightRadius: islandL.topRightRadius
             bottomLeftRadius: islandL.bottomLeftRadius
@@ -3375,10 +3912,10 @@ PanelWindow {
         }
 
         Region {
-            x: dockWindow.regionLo(shell.x + islandP.x)
-            y: dockWindow.regionLo(shell.y + islandP.y)
-            width: islandP.visible ? Math.max(0, dockWindow.regionHi(shell.x + islandP.x + islandP.width) - dockWindow.regionLo(shell.x + islandP.x)) : 0
-            height: Math.max(0, dockWindow.regionHi(shell.y + islandP.y + islandP.height) - dockWindow.regionLo(shell.y + islandP.y))
+            x: dockWindow.regionLo(dockWindow.paintX + islandP.x * dockWindow.paintSX)
+            y: dockWindow.regionLo(dockWindow.paintY + islandP.y * dockJelly.yScale)
+            width: islandP.visible ? Math.max(0, dockWindow.regionHi(dockWindow.paintX + (islandP.x + islandP.width) * dockWindow.paintSX) - dockWindow.regionLo(dockWindow.paintX + islandP.x * dockWindow.paintSX)) : 0
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + (islandP.y + islandP.height) * dockJelly.yScale) - dockWindow.regionLo(dockWindow.paintY + islandP.y * dockJelly.yScale))
             topLeftRadius: islandP.topLeftRadius
             topRightRadius: islandP.topRightRadius
             bottomLeftRadius: islandP.bottomLeftRadius
@@ -3386,14 +3923,51 @@ PanelWindow {
         }
 
         Region {
-            x: dockWindow.regionLo(shell.x + islandR.x)
-            y: dockWindow.regionLo(shell.y + islandR.y)
-            width: islandR.visible ? Math.max(0, dockWindow.regionHi(shell.x + islandR.x + islandR.width) - dockWindow.regionLo(shell.x + islandR.x)) : 0
-            height: Math.max(0, dockWindow.regionHi(shell.y + islandR.y + islandR.height) - dockWindow.regionLo(shell.y + islandR.y))
+            x: dockWindow.regionLo(dockWindow.paintX + islandR.x * dockWindow.paintSX)
+            y: dockWindow.regionLo(dockWindow.paintY + islandR.y * dockJelly.yScale)
+            width: islandR.visible ? Math.max(0, dockWindow.regionHi(dockWindow.paintX + (islandR.x + islandR.width) * dockWindow.paintSX) - dockWindow.regionLo(dockWindow.paintX + islandR.x * dockWindow.paintSX)) : 0
+            height: Math.max(0, dockWindow.regionHi(dockWindow.paintY + (islandR.y + islandR.height) * dockJelly.yScale) - dockWindow.regionLo(dockWindow.paintY + islandR.y * dockJelly.yScale))
             topLeftRadius: islandR.topLeftRadius
             topRightRadius: islandR.topRightRadius
             bottomLeftRadius: islandR.bottomLeftRadius
             bottomRightRadius: islandR.bottomRightRadius
+        }
+
+        // an edge blend: its square less the circle its curve is drawn from, a
+        // pixel wider so the hard edge stays inside the curve's antialiasing
+        Region {
+            x: dockWindow.paintX - dockWindow.blendSize
+            y: dockWindow.regionLo(dockWindow.blendY)
+            // on a bottom bar a blend past the bar's end is not drawn, so it takes no blur
+            width: dockWindow.barUnderLeft && dockWindow.blendDepth > 0 ? dockWindow.blendSize : 0
+            height: dockWindow.regionHi(dockWindow.blendY + dockWindow.blendDepth) - dockWindow.regionLo(dockWindow.blendY)
+
+            Region {
+                shape: RegionShape.Ellipse
+                intersection: Intersection.Subtract
+                x: dockWindow.paintX - 2 * dockWindow.blendSize - 1
+                y: Math.round(dockWindow.blendY) - dockWindow.blendDepth - 1
+                width: 2 * dockWindow.blendSize + 2
+                height: 2 * dockWindow.blendDepth + 2
+            }
+
+        }
+
+        Region {
+            x: dockWindow.paintX + dockWindow.paintW
+            y: dockWindow.regionLo(dockWindow.blendY)
+            width: dockWindow.barUnderRight && dockWindow.blendDepth > 0 ? dockWindow.blendSize : 0
+            height: dockWindow.regionHi(dockWindow.blendY + dockWindow.blendDepth) - dockWindow.regionLo(dockWindow.blendY)
+
+            Region {
+                shape: RegionShape.Ellipse
+                intersection: Intersection.Subtract
+                x: dockWindow.paintX + dockWindow.paintW - 1
+                y: Math.round(dockWindow.blendY) - dockWindow.blendDepth - 1
+                width: 2 * dockWindow.blendSize + 2
+                height: 2 * dockWindow.blendDepth + 2
+            }
+
         }
 
     }

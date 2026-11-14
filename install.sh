@@ -22,28 +22,78 @@ MATUGEN_DIR="$HOME/.config/matugen"
 WALL_SCRIPT_DIR="$HOME/.config/hypr/scripts/wallpaper"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 BACKUP=""
+# how things stood before Lucid first changed them, for uninstall.sh to put
+# back. the first value of a key wins: a re-run would only record Lucid's own
+BEFORE="${XDG_STATE_HOME:-$HOME/.local/state}/lucid/before-install"
 
 WITH_THEMING=1
 WITH_LOOK=1
 WITH_HYPR=1
 WITH_APPS=1
 WITH_WALLPAPERS=1
+WITH_SDDM=1
+SDDM_CURRENT=0
 HYPR_FORCE=0
 HYPR_LUA_INSTALLED=0
 ASSUME_YES=0
 SKIP_DEPS=0
+LIST=0
+APPS_GIVEN=""
+LOOK_GIVEN=""
 # app picker choices. PICK_DEFAULT is keyed by binding id (browser, terminal,
-# files, editor) and holds the app picked as that section's default
+# editor) and holds the app picked as that section's default
 PICK_SELECTED=()
 declare -A PICK_DEFAULT=()
 # the look checklist's ticks, keyed by item (fastfetch, foot, kitty)
 declare -A LOOK_SELECTED=()
+# "" lets the checks below pick the window or the terminal
+WITH_GUI=""
 
 b=$'\e[1m'; dim=$'\e[2m'; red=$'\e[31m'; grn=$'\e[32m'; ylw=$'\e[33m'; r=$'\e[0m'
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n%s==>%s %s%s\n' "$grn" "$r" "$b" "$*$r"; }
 warn() { printf '%s warning:%s %s\n' "$ylw" "$r" "$*" >&2; }
 die()  { printf '%s error:%s %s\n' "$red" "$r" "$*" >&2; exit 1; }
+
+# the optional apps, and what each one opens. every row is
+# section|binding id|label|package|command, and the binding id is the key in
+# keybinds.json the picker's default rewrites. files is not here: SUPER+E opens
+# lumen, which part of the shell (lucidlumen/), so there is nothing to choose
+APP_ROWS=(
+    "Browser|browser|Zen|zen-browser-bin|zen-browser"
+    "Browser|browser|Helium|helium-browser-bin|helium"
+    "Browser|browser|Firefox|firefox|firefox"
+    "Browser|browser|LibreWolf|librewolf|librewolf"
+    "Browser|browser|Chromium|chromium|chromium"
+    "Terminal|terminal|foot|foot|foot"
+    "Terminal|terminal|kitty|kitty|kitty"
+    "Terminal|terminal|Alacritty|alacritty|alacritty"
+    "Terminal|terminal|WezTerm|wezterm|wezterm"
+    "Terminal|terminal|Ghostty|ghostty|ghostty"
+    "Editor|editor|Zed|zed|zeditor"
+    "Editor|editor|VSCodium|vscodium-bin|codium"
+    "Editor|editor|VS Code|code|code"
+    "Office|office|LibreOffice|libreoffice-fresh|libreoffice"
+    "Office|office|ONLYOFFICE|onlyoffice-bin|onlyoffice-desktopeditors"
+    "Notes|notes|Obsidian|obsidian-bin|obsidian"
+    "Notes|notes|Notion|notion-app-electron|notion-app-electron"
+    "Notes|notes|Logseq|logseq-desktop-bin|logseq"
+    "Notes|notes|Joplin|joplin-desktop|joplin-desktop"
+)
+# the look checklist, in the same shape: section|key|label|key|note. a key is
+# also the command the item needs, so an absent one is never offered
+LOOK_ROWS=(
+    "Look|look|Fastfetch|fastfetch|support/look/fastfetch.jsonc"
+    "Look|look|foot|foot|palette include"
+    "Look|look|kitty|kitty|config, matugen include, glass include, shell fish"
+)
+# the same two lists, for anything that cannot draw in a terminal: the installer
+# window reads this to build its own pickers, so there is one list, not two
+list_catalog() {
+    local rec
+    for rec in "${APP_ROWS[@]}";  do printf 'app|%s\n'  "$rec"; done
+    for rec in "${LOOK_ROWS[@]}"; do printf 'look|%s\n' "$rec"; done
+}
 
 usage() {
     cat <<EOF
@@ -63,19 +113,34 @@ ${b}Lucid $VERSION installer${r}
                  ~/Pictures/wallpapers
   --with-hypr    reinstall Lucid's Hyprland config even when one
                  is already in place
+  --apps LIST    install these apps instead of asking, one or more
+                 package names from --list, comma-separated
+  --look LIST    apply these look items instead of asking: any of
+                 fastfetch, foot, kitty
+  --list         print the apps and look items --apps and --look
+                 take, one per line, then exit
+  --no-sddm      don't install the login screen theme
+  --login-screen make Lucid's theme the one the login screen shows
+                 (Current=lucid in /etc/sddm.conf, backed up first),
+                 and offer to make SDDM the login screen when it is not
   --skip-deps    don't install packages, only check for them
-  -y, --yes      don't prompt, accept every default (the app
-                 picker is skipped, so no apps are installed)
+  -y, --yes      don't prompt, accept every default (the pickers are
+                 skipped, so no apps or look items are applied)
+  --gui          do all of this from a window: pick what to install
+                 there, and answer its questions with buttons. the
+                 default when run with no options in a Wayland session;
+                 options given with it start switched that way
+  --terminal     stay in the terminal
   -h, --help     this message
 
   ${b}Apps${r}
   during the dependencies step a picker lists an optional browser,
-  terminal, file manager, editor, office suite and notes apps. Up/Down
-  or k/j move, space toggles, d sets that section's default, enter
-  finishes. Apps are optional: tick nothing and none are installed.
-  Only browser, terminal, files and editor have a bind, so d does
-  nothing on the others. The file manager default is what SUPER + E
-  opens.
+  terminal, editor, office suite and notes apps. Up/Down or k/j move,
+  space toggles, d sets that section's default, enter finishes. Apps
+  are optional: tick nothing and none are installed. Only browser,
+  terminal and editor have a bind, so d does nothing on the others.
+  Files is Lumen, which ships with the shell, so SUPER + E always
+  opens it.
 
   ${b}Look${r}
   a second picker offers fastfetch, the foot palette include and the
@@ -85,6 +150,19 @@ EOF
     exit 0
 }
 
+# the window gets the same options, minus its own, to start its switches from
+GUI_ARGS=()
+for a in "$@"; do
+    [[ $a == --gui || $a == --terminal ]] || GUI_ARGS+=("$a")
+done
+if [[ -z "$WITH_GUI" ]]; then
+    WITH_GUI=0
+    # any option means a script or a chosen terminal; the updater (LUCID_UPDATER) never asks
+    if [[ $# -eq 0 && -t 0 && -t 1 && -n "${WAYLAND_DISPLAY:-}" && -z "${LUCID_UPDATER:-}" ]]; then
+        WITH_GUI=1
+    fi
+fi
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --no-theming) WITH_THEMING=0 ;;
@@ -93,13 +171,27 @@ while [[ $# -gt 0 ]]; do
         --no-apps)    WITH_APPS=0 ;;
         --no-wallpapers) WITH_WALLPAPERS=0 ;;
         --with-hypr)  WITH_HYPR=1; HYPR_FORCE=1 ;;
+        --apps)       APPS_GIVEN="${2:-}"; shift ;;
+        --look)       LOOK_GIVEN="${2:-}"; shift ;;
+        --list)       LIST=1 ;;
         --skip-deps)  SKIP_DEPS=1 ;;
         -y|--yes)     ASSUME_YES=1 ;;
+        --no-sddm)    WITH_SDDM=0 ;;
+        --login-screen) SDDM_CURRENT=1 ;;
+        --gui)        WITH_GUI=1 ;;
+        --terminal)   WITH_GUI=0 ;;
         -h|--help)    usage ;;
         *) die "unknown option: $1 (try --help)" ;;
     esac
     shift
 done
+
+# the installer window's pickers are answered there, so its choices arrive as
+# the same list the terminal picker would have drawn
+if [[ $LIST -eq 1 ]]; then
+    list_catalog
+    exit 0
+fi
 
 ask() {
     [[ $ASSUME_YES -eq 1 ]] && return 0
@@ -107,6 +199,36 @@ ask() {
     read -rp "$1 [Y/n] " reply
     [[ -z "$reply" || "$reply" =~ ^[Yy] ]]
 }
+
+remember() {
+    mkdir -p "${BEFORE%/*}"
+    grep -qs "^$1=" "$BEFORE" || printf '%s=%s\n' "$1" "$2" >> "$BEFORE"
+}
+
+# ---------------------------------------------------------------------- gui
+
+# the window (installer.qml) runs this same script through lucidupdate/updater.py,
+# its switches as flags; only what the window itself needs is installed here
+if [[ $WITH_GUI -eq 1 ]]; then
+    if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+        warn "no Wayland session here, so the install carries on in the terminal"
+    else
+        [[ -f /etc/arch-release ]] || die "this installer is Arch-only. see the README for a manual install."
+        [[ $EUID -ne 0 ]] || die "don't run this as root — it installs into your home directory"
+        GUI_PKGS=(quickshell qt6-5compat qt6-declarative qt6-multimedia qt6-imageformats python)
+        missing=()
+        for p in "${GUI_PKGS[@]}"; do
+            pacman -Q "$p" &>/dev/null || missing+=("$p")
+        done
+        if [[ ${#missing[@]} -gt 0 ]]; then
+            step "Installing what the installer window needs"
+            say "  ${missing[*]}"
+            sudo pacman -S --needed "${missing[@]}" || die "could not install ${missing[*]}"
+        fi
+        say "  opening the installer window (./install.sh --terminal stays here)"
+        LUCID_INSTALL_ARGS="${GUI_ARGS[*]}" exec qs -p "$SRC/installer.qml"
+    fi
+fi
 
 # ---------------------------------------------------------------- preflight
 
@@ -116,9 +238,6 @@ step "Checking the system"
 command -v pacman &>/dev/null || die "pacman not found"
 [[ $EUID -ne 0 ]] || die "don't run this as root — it installs into your home directory"
 [[ -f "$SRC/shell.qml" ]] || die "run this from inside the Lucid repo (no shell.qml next to install.sh)"
-
-command -v Hyprland &>/dev/null || command -v hyprctl &>/dev/null \
-    || warn "Hyprland not found. Lucid uses Hyprland-specific APIs and will not work under another compositor."
 
 AUR=""
 for helper in paru yay; do
@@ -135,12 +254,16 @@ say "  wallpapers      $([[ $WITH_WALLPAPERS -eq 1 ]] && echo yes || echo 'no (-
 
 # ------------------------------------------------------------- dependencies
 
-# required — the shell will not start or will visibly break without these
-PKG_REQUIRED=(quickshell qt6-5compat qt6-declarative qt6-multimedia)
+# required — the shell will not start or will visibly break without these.
+# qt6-webengine is here for the qt pdf module it carries: lumen's preview pane
+# imports it, and a window with an import it can't resolve doesn't load at all,
+# which would take SUPER+E and every app's file dialog with it
+PKG_REQUIRED=(hyprland quickshell qt6-5compat qt6-declarative qt6-multimedia qt6-webengine)
 # each of these backs one feature; missing ones degrade that feature only
 PKG_FEATURES=(
     matugen jq imagemagick
     networkmanager qrencode bluez bluez-utils bluez-obex
+    python-gobject
     libpulse wireplumber brightnessctl upower hypridle hyprsunset
     grim wf-recorder ffmpeg wl-clipboard wtype cliphist
     tesseract tesseract-data-eng hyprpicker
@@ -149,23 +272,38 @@ PKG_FEATURES=(
     noto-fonts-emoji
     # the shell is the session's own polkit agent; polkitd and its setuid
     # helper are the backend it drives
-    xdg-utils swappy polkit
+    xdg-utils polkit
     # the accounts page reads and writes users through this, and asks the
     # shell's polkit dialog whenever a change needs an administrator
     accountsservice
     # the environment page writes the desktop's appearance through these, and
     # the file chooser apps pick files with comes from the gtk portal.
-    # librsvg renders a cursor theme again when its shadow is turned off
-    gsettings-desktop-schemas xdg-desktop-portal-gtk librsvg
+    # librsvg renders a cursor theme again when its shadow is turned off, and
+    # draws lucid's own pointer (bibata modern in the palette) through python-cairo
+    gsettings-desktop-schemas xdg-desktop-portal-gtk librsvg python-cairo
+    # sharing the screen (browsers, Discord, OBS) goes through Hyprland's own portal
+    xdg-desktop-portal-hyprland
     # the launcher's $ mode runs a command in the user's terminal through this
     xdg-terminal-exec
     # the camera on/off toast hears /dev/video* opened and closed through this
     inotify-tools
     # the Storage page: a drive's health, and mounting or ejecting one
     smartmontools udisks2
+    # the desktop icons: video and music thumbnails, and the drives and trash they show
+    ffmpegthumbnailer gvfs
+    # lumen's network drives past sftp and ftp, which gvfs reaches alone: windows
+    # shares and most nas drives, nfs, webdav and the computers nearby (through
+    # avahi), and windows computers nearby
+    gvfs-smb gvfs-nfs gvfs-dnssd gvfs-wsdd
+    # pictures: qt draws webp, tiff, tga and icns through its image plugins and
+    # avif through kde's, in lens, the photo widget and the what's new sheet.
+    # jpegtran and exiv2 let lens turn a jpeg without encoding it again
+    qt6-imageformats kimageformats libjpeg-turbo exiv2
 )
 # invoked by the shipped Hyprland binds and the Lucid look. without these the
-# config installs fine but its keys do nothing and the look renders as boxes
+# config installs fine but its keys do nothing and the prompt renders as boxes.
+# the file manager is not among them: SUPER+E opens lumen, which is part of the
+# shell (lucidlumen/), and lumen is every app's file dialog too
 PKG_HYPR=(
     playerctl starship fish ttf-jetbrains-mono-nerd
 )
@@ -174,14 +312,17 @@ PKG_HYPR=(
 declare -A PKG_ALTS=(
     [ttf-jetbrains-mono-nerd]="nerd-fonts ttf-jetbrains-mono"
     [xdg-desktop-portal-gtk]="xdg-desktop-portal-gnome xdg-desktop-portal-kde"
+    [kimageformats]="qt6-avif-image-plugin"
 )
 # why each package is wanted, in plain words - this list is read by people who
 # have never seen Lucid before, so say what stops working without it
 declare -A PKG_WHY=(
+    [hyprland]="the compositor lucid runs on"
     [quickshell]="the shell itself - nothing starts without it"
     [qt6-5compat]="Qt 5 modules the shell imports"
     [qt6-declarative]="Qt Quick runtime the panels are drawn with"
     [qt6-multimedia]="media playback in the media panel"
+    [qt6-webengine]="the qt pdf module lumen's preview pane imports"
     [matugen]="colours pulled from the wallpaper"
     [jq]="reads and writes the shell's json state"
     [imagemagick]="screenshot crops, rounded window corners"
@@ -190,6 +331,7 @@ declare -A PKG_WHY=(
     [bluez]="Bluetooth backend for the Bluetooth panel"
     [bluez-utils]="bluetoothctl, which that panel drives"
     [bluez-obex]="sending and receiving files over Bluetooth"
+    [python-gobject]="the desktop icons and their thumbnails"
     [libpulse]="volume and audio devices"
     [wireplumber]="the audio session the panel talks to"
     [brightnessctl]="the brightness keys"
@@ -215,16 +357,27 @@ declare -A PKG_WHY=(
     [awww]="wallpapers"
     [noto-fonts-emoji]="emoji glyphs"
     [xdg-utils]="opening links and files in the right app"
-    [swappy]="annotating a screenshot before it saves"
     [polkit]="the permission dialog when an action needs root"
     [accountsservice]="Settings -> Accounts"
     [gsettings-desktop-schemas]="GTK apps following the dark theme"
     [xdg-desktop-portal-gtk]="file pickers inside sandboxed apps"
     [librsvg]="drawing a cursor theme's shadows"
+    [python-cairo]="drawing lucid's own pointer"
+    [xdg-desktop-portal-hyprland]="sharing a screen from a browser, Discord or OBS"
     [xdg-terminal-exec]="the launcher's $ mode, in your terminal"
     [inotify-tools]="the camera-in-use toast"
     [smartmontools]="drive health in Settings -> Storage"
     [udisks2]="mounting and ejecting drives"
+    [ffmpegthumbnailer]="video and music thumbnails"
+    [gvfs]="the drives and trash the desktop icons show"
+    [gvfs-smb]="windows shares and nas drives in lumen"
+    [gvfs-nfs]="nfs drives in lumen"
+    [gvfs-dnssd]="webdav, and the computers nearby"
+    [gvfs-wsdd]="windows computers nearby"
+    [qt6-imageformats]="webp, tiff, tga and icns in lens"
+    [kimageformats]="avif in lens and the photo widget"
+    [libjpeg-turbo]="turning a jpeg without encoding it again"
+    [exiv2]="reading and writing a photo's tags"
     [playerctl]="the media keys and the media panel"
     [starship]="the prompt in the terminal"
     [fish]="the shell the terminal opens"
@@ -256,37 +409,10 @@ have_pkg() {
 # the list is printed once and rewritten with cursor-up, so the scrollback
 # keeps it after the picker is gone.
 pick_apps() {
-    local -a rows=(
-        "Browser|browser|Zen|zen-browser-bin|zen-browser"
-        "Browser|browser|Helium|helium-browser-bin|helium"
-        "Browser|browser|Firefox|firefox|firefox"
-        "Browser|browser|LibreWolf|librewolf|librewolf"
-        "Browser|browser|Chromium|chromium|chromium"
-        "Terminal|terminal|foot|foot|foot"
-        "Terminal|terminal|kitty|kitty|kitty"
-        "Terminal|terminal|Alacritty|alacritty|alacritty"
-        "Terminal|terminal|WezTerm|wezterm|wezterm"
-        "Terminal|terminal|Ghostty|ghostty|ghostty"
-        "File manager|files|Thunar|thunar|thunar"
-        "File manager|files|Nautilus|nautilus|nautilus"
-        "File manager|files|Nemo|nemo|nemo"
-        "File manager|files|Dolphin|dolphin|dolphin"
-        "File manager|files|PCManFM|pcmanfm|pcmanfm"
-        "Editor|editor|Zed|zed|zeditor"
-        "Editor|editor|VSCodium|vscodium-bin|codium"
-        "Editor|editor|VS Code|code|code"
-        "Office|office|LibreOffice|libreoffice-fresh|libreoffice"
-        "Office|office|ONLYOFFICE|onlyoffice-bin|onlyoffice-desktopeditors"
-        "Notes|notes|Obsidian|obsidian-bin|obsidian"
-        "Notes|notes|Notion|notion-app-electron|notion-app-electron"
-        "Notes|notes|Logseq|logseq-desktop-bin|logseq"
-        "Notes|notes|Joplin|joplin-desktop|joplin-desktop"
-    )
     # each section's header says where that category lands, where it does
     local -A sec_note=(
         [browser]="opens in the scratchpad (SUPER + S) · SUPER + W opens the default"
         [terminal]="SUPER + Return opens the default"
-        [files]="SUPER + E opens the default"
         [editor]="SUPER + C opens the default"
         [notes]="opens in the To-do workspace (SUPER + R)"
     )
@@ -294,7 +420,7 @@ pick_apps() {
     local -A on=() have=() def=()
     local rec s i l p e cur=0 cnt only key k2 k3 mark note lines picked defs d skip="" quit="" row changed=0
 
-    for rec in "${rows[@]}"; do
+    for rec in "${APP_ROWS[@]}"; do
         IFS='|' read -r s i l p e <<< "$rec"
         sec+=("$s"); sid+=("$i"); label+=("$l"); pkg+=("$p"); exe+=("$e")
     done
@@ -307,7 +433,7 @@ pick_apps() {
     done
 
     # a section with exactly one installed app gets it as the default
-    for s in browser terminal files editor; do
+    for s in browser terminal editor; do
         cnt=0; only=-1
         for i in "${!pkg[@]}"; do
             [[ ${sid[i]} == "$s" ]] || continue
@@ -407,9 +533,9 @@ pick_apps() {
                     fi
                     ;;
                 d)
-                    # only the four sections with a bind can hold a default
+                    # only the sections with a bind can hold a default
                     case "${sid[cur]}" in
-                        browser|terminal|files|editor)
+                        browser|terminal|editor)
                             if [[ -n ${on[$cur]:-} ]]; then
                                 if [[ ${def[${sid[cur]}]:-} == "$cur" ]]; then
                                     unset "def[${sid[cur]}]"
@@ -455,15 +581,58 @@ pick_apps() {
     (( ${#PICK_SELECTED[@]} )) && picked="${PICK_SELECTED[*]}"
     defs="none"
     d=""
-    for key in browser terminal files editor; do
+    for key in browser terminal editor; do
         if [[ -n ${PICK_DEFAULT[$key]:-} ]]; then d+="${d:+, }$key=${PICK_DEFAULT[$key]}"; fi
     done
     [[ -n "$d" ]] && defs="$d"
     printf '  selected: %s   default: %s\n' "$picked" "$defs"
 }
 
-# rewrite the four shipped app binds to the picker's defaults. only the line
-# carrying the binding's unique id is edited; nothing else is reformatted.
+# --apps: the same choice, named on the command line, for the installer window
+# and for scripted runs. a section with exactly one app picked becomes that
+# binding's default, as pressing d on it would
+select_apps() {
+    local want=${1//,/ } rec i p e s one
+    local -A known=() exe_of=() sid_of=() picks=()
+    PICK_SELECTED=()
+    PICK_DEFAULT=()
+    for rec in "${APP_ROWS[@]}"; do
+        IFS='|' read -r s i _ p e <<< "$rec"
+        known[$p]=1; exe_of[$p]=$e; sid_of[$p]=$i
+    done
+    for p in $want; do
+        [[ -n ${known[$p]:-} ]] || die "unknown app: $p (./install.sh --list names them)"
+        PICK_SELECTED+=("$p")
+        picks[${sid_of[$p]}]+=" $p"
+    done
+    for s in browser terminal editor; do
+        one=${picks[$s]:-}
+        one=${one# }
+        # no space left means one app, and a lone app is that bind's default
+        if [[ -n $one && $one != *" "* ]]; then PICK_DEFAULT[$s]=${exe_of[$one]}; fi
+    done
+    (( ${#PICK_SELECTED[@]} )) && say "  apps: ${PICK_SELECTED[*]}" || true
+}
+
+# --look: the look checklist's ticks, named on the command line
+select_look() {
+    local want=${1//,/ } rec k
+    local -A known=()
+    LOOK_SELECTED=()
+    for rec in "${LOOK_ROWS[@]}"; do
+        IFS='|' read -r _ _ _ k _ <<< "$rec"
+        known[$k]=1
+    done
+    for k in $want; do
+        [[ -n ${known[$k]:-} ]] || die "unknown look item: $k (fastfetch, foot, kitty)"
+        LOOK_SELECTED[$k]=1
+    done
+    (( ${#LOOK_SELECTED[@]} )) && say "  look: ${!LOOK_SELECTED[*]}" || true
+}
+
+# rewrite the shipped app binds to the picker's defaults. only the line carrying
+# the binding's unique id is edited; nothing else is reformatted. files is not
+# here: it is lumen, part of the shell, and no pick installs it
 apply_app_binds() {
     local f="$LUCID_DIR/keybinds.json" exec id
     [[ -f "$f" ]] || return 0
@@ -473,7 +642,7 @@ apply_app_binds() {
         sed -i "/\"id\": \"browser\"/ s|\"lua\": \".*\"|\"lua\": \"specials.launch(\\\\\"special\\\\\", \\\\\"$exec\\\\\")\"|" "$f"
     fi
 
-    for id in terminal files editor; do
+    for id in terminal editor; do
         exec=${PICK_DEFAULT[$id]:-}
         if [[ -n "$exec" ]]; then
             sed -i "/\"id\": \"$id\"/ s|\"cmd\": \"[^\"]*\"|\"cmd\": \"$exec\"|" "$f"
@@ -481,6 +650,7 @@ apply_app_binds() {
     done
 }
 
+missing=()
 DEPS_OK=1
 
 step "Resolving dependencies"
@@ -501,9 +671,15 @@ WANTED=("${PKG_REQUIRED[@]}" "${PKG_FEATURES[@]}")
 [[ $WITH_HYPR -eq 1 || $WITH_LOOK -eq 1 ]] && WANTED+=("${PKG_HYPR[@]}")
 
 # optional apps are chosen here and then join the same repo/AUR flow below.
-# skipped entirely with --no-apps, -y, or when there is no terminal to draw in
-if [[ $WITH_APPS -eq 1 && $ASSUME_YES -eq 0 && -t 0 ]]; then
-    pick_apps
+# a fixed list on the command line makes the choice; otherwise the picker draws
+# it, which needs a terminal and nobody else asking (the window and the in-shell
+# updater answer their own questions, and a picker they cannot draw hangs them)
+if [[ $WITH_APPS -eq 1 ]]; then
+    if [[ -n "$APPS_GIVEN" ]]; then
+        select_apps "$APPS_GIVEN"
+    elif [[ $ASSUME_YES -eq 0 && -t 0 && -z "${LUCID_UPDATER:-}" ]]; then
+        pick_apps
+    fi
     if (( ${#PICK_SELECTED[@]} )); then
         WANTED+=("${PICK_SELECTED[@]}")
     fi
@@ -551,6 +727,7 @@ else
         if pacman -Si "$p" &>/dev/null; then from_repo+=("$p"); else from_aur+=("$p"); fi
     done
 
+    [[ ${#from_repo[@]} -gt 0 ]] && say "  from the repos: ${from_repo[*]}"
     if (( ${#from_aur[@]} )); then
         say "  not in your repos, will come from the aur:"
         why_lines "${from_aur[@]}"
@@ -589,6 +766,9 @@ fi
 
 step "Installing the shell"
 
+# the desktop to send you back to. under Hyprland it says Hyprland was all
+[[ -z "${XDG_CURRENT_DESKTOP:-}" ]] || remember desktop "${XDG_CURRENT_DESKTOP##*:}"
+
 if [[ "$SRC" == "$SHELL_DIR" ]]; then
     say "  already at $SHELL_DIR, installing in place"
 else
@@ -605,10 +785,11 @@ else
         --exclude='.git' --exclude='.github' --exclude='.claude' \
         --exclude='support' --exclude='defaults' --exclude='__pycache__' \
         --exclude='wallpapers' \
-        --exclude='install.sh' --exclude='uninstall.sh' \
+        --exclude='install.sh' --exclude='uninstall.sh' --exclude='installer.qml' \
         --exclude='README.md' --exclude='LICENSE' --exclude='.gitignore' \
         --exclude='./lucidprefs/prefs.json' \
         --exclude='./lucidbar/blur.json' \
+        --exclude='./lucidbar/chrono.json' \
         --exclude='./lucidbar/clock_reminders.json' \
         --exclude='./lucidbar/mpris_shazam.json' \
         --exclude='./luciddocks/pinned.json' \
@@ -621,6 +802,64 @@ else
         --exclude='./luciddesktop/icons.json' \
         . | tar -C "$SHELL_DIR" -xf -
     say "  shell files -> $SHELL_DIR"
+fi
+
+# a git checkout knows its commit, so the in-shell updater can tell whether a
+# beta build is newer than this one. the updater records its own installs
+if [[ -z "${LUCID_UPDATER:-}" ]] && SHA="$(git -C "$SRC" rev-parse HEAD 2>/dev/null)"; then
+    mkdir -p "$HOME/.cache/quickshell/lucid-update"
+    printf '{"channel": "git", "ref": "%s", "sha": "%s", "version": "%s", "at": %s000}\n' \
+        "$SHA" "$SHA" "$VERSION" "$(date +%s)" > "$HOME/.cache/quickshell/lucid-update/installed.json"
+fi
+
+# lumen, lucid's file manager, runs as a quickshell of its own. its desktop
+# entry puts it in the app launcher and gives the dock its icon; it opens
+# folders, and every app's open and save dialog comes to it through the
+# portal. one still running holds the old files, so it goes first, unless it
+# is in the middle of a copy: the portal restart starts the new one, and an old
+# one still answering would leave the portal with no file dialogs at all
+if [[ -x "$SHELL_DIR/lucidlumen/lumen" ]]; then
+    "$SHELL_DIR/lucidlumen/lumen" --quit-if-idle || true
+    "$SHELL_DIR/lucidlumen/lumen" --default && say "  lumen -> app launcher, opens folders"
+    "$SHELL_DIR/lucidlumen/lumen" --portal && say "  lumen -> every app's file dialog"
+fi
+
+# lens, lucid's picture viewer, is a quickshell of its own as well. its desktop
+# entry puts it in the app launcher and makes it what opens pictures. one left
+# running with no window holds the old files, so it goes first
+if [[ -x "$SHELL_DIR/lucidlens/lens" ]]; then
+    "$SHELL_DIR/lucidlens/lens" --quit-if-idle || true
+    "$SHELL_DIR/lucidlens/lens" --default && say "  lens -> app launcher, opens pictures"
+fi
+
+# clock, lucid's clock app, is a quickshell of its own too. alarms, timers and
+# reminders ring from the shell, so it can stay closed; its desktop entry puts it
+# in the app launcher with its pages as actions. one left running with no window
+# holds the old files, so it goes first
+if [[ -x "$SHELL_DIR/lucidclock/clock" ]]; then
+    "$SHELL_DIR/lucidclock/clock" --quit-if-idle || true
+    "$SHELL_DIR/lucidclock/clock" --install && say "  clock -> app launcher"
+fi
+
+# the settings window is part of the shell's own process, so it carries
+# quickshell's app id and can't have one of its own. a desktop entry is found by
+# that id and yours wins over the system's, so this one is what names it and gives
+# it its icon in the dock, the launcher, the window switcher and the bar
+if [[ -f "$SHELL_DIR/lucidprefs/settings.svg" ]]; then
+    APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    mkdir -p "$APPS_DIR"
+    cat > "$APPS_DIR/org.quickshell.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Lucid Settings
+Comment=Change how Lucid looks and works
+Exec=qs ipc call settings open
+Icon=$SHELL_DIR/lucidprefs/settings.svg
+Terminal=false
+Categories=Settings;DesktopSettings;
+Keywords=settings;preferences;options;configure;
+EOF
+    say "  lucid settings -> app launcher, its own icon"
 fi
 
 # the shell loads its bundled font itself, but the apps the environment page
@@ -680,7 +919,7 @@ detect_pinned() {
         "vscodium codium code code-oss com.visualstudio.code zed dev.zed.Zed"
         "spotify com.spotify.Client spotify-launcher"
         "vesktop dev.vencord.Vesktop discord com.discordapp.Discord webcord"
-        "org.gnome.Nautilus nautilus org.kde.dolphin dolphin thunar nemo pcmanfm-qt pcmanfm"
+        "lucid.lumen"
         "steam com.valvesoftware.Steam"
         "proton.vpn.app.gtk protonvpn-app"
         "kitty alacritty foot org.wezfurlong.wezterm Alacritty com.mitchellh.ghostty"
@@ -758,12 +997,15 @@ seed moji-config.json      lucidmoji/config.json
 seed moji-state.json       lucidmoji/state.json
 seed keys-state.json       lucidkeys/state.json
 seed widgets.json          lucidwidgets/widgets.json
-# where the desktop icons sit has no shipped default: only carried over
-if [[ ! -s "$SHELL_DIR/luciddesktop/icons.json" && -n "$BACKUP" && -s "$BACKUP/luciddesktop/icons.json" ]]; then
-    mkdir -p "$SHELL_DIR/luciddesktop"
-    cp "$BACKUP/luciddesktop/icons.json" "$SHELL_DIR/luciddesktop/icons.json"
-    say "  carried over luciddesktop/icons.json"
-fi
+# where the desktop icons sit, and the timers and stopwatch that are running,
+# have no shipped default: they are only carried over
+for state in luciddesktop/icons.json lucidbar/chrono.json; do
+    if [[ ! -s "$SHELL_DIR/$state" && -n "$BACKUP" && -s "$BACKUP/$state" ]]; then
+        mkdir -p "$(dirname "$SHELL_DIR/$state")"
+        cp "$BACKUP/$state" "$SHELL_DIR/$state"
+        say "  carried over $state"
+    fi
+done
 
 # the media visualiser runs `cava -p ~/.config/cava/quickshell.conf`. without
 # that file cava falls back to its own defaults, which emit ncurses output
@@ -789,7 +1031,8 @@ fi
 # creates that file: it refuses to conjure a config for a toolkit the machine
 # does not use. so on a fresh machine the page's Qt switch is a silent no-op
 # until something writes one. minimal on purpose - the page fills in the style,
-# icons and fonts itself on the first apply.
+# icons and fonts itself on the first apply. its file dialogs are lumen's,
+# through the portal, like every other app's (lucidlumen/lumen --portal).
 QT6CT_CFG="$HOME/.config/qt6ct/qt6ct.conf"
 if ! command -v qt6ct &>/dev/null; then
     say "  ${dim}qt6ct is not installed - the Environment page will skip Qt${r}"
@@ -797,7 +1040,7 @@ elif [[ -f "$QT6CT_CFG" ]]; then
     say "  ${dim}keeping qt6ct/qt6ct.conf${r}"
 else
     mkdir -p "$(dirname "$QT6CT_CFG")"
-    printf '[Appearance]\nstyle=Fusion\n' > "$QT6CT_CFG"
+    printf '[Appearance]\nstyle=Fusion\nstandard_dialogs=xdgdesktopportal\n' > "$QT6CT_CFG"
     say "  qt6ct.conf -> ~/.config/qt6ct/qt6ct.conf"
 fi
 
@@ -867,6 +1110,26 @@ fi
 HYPR_DIR="$HOME/.config/hypr"
 HYPR_LUA_INSTALLED=0
 
+# one of Lucid's modules into a hyprland.lua that is not Lucid's own: the file,
+# and its require line once, the config backed up before its first change
+add_hypr_module() {
+    local name=$1 from=$2
+    mkdir -p "$HYPR_DIR/modules"
+    cp "$from" "$HYPR_DIR/modules/$name.lua"
+    if grep -qF "require(\"modules.$name\")" "$HYPR_DIR/hyprland.lua"; then
+        say "  ${dim}hyprland.lua already requires modules.$name${r}"
+    else
+        [[ -f "$HYPR_DIR/hyprland.lua.backup-$STAMP" ]] \
+            || cp "$HYPR_DIR/hyprland.lua" "$HYPR_DIR/hyprland.lua.backup-$STAMP"
+        printf '\nrequire("modules.%s")\n' "$name" >> "$HYPR_DIR/hyprland.lua"
+        say "  hyprland.lua now requires modules.$name"
+    fi
+}
+
+# what each module was when Lucid installed it, so a refresh can tell a module
+# you changed from one an older release shipped
+HYPR_SHIPPED="$HYPR_DIR/modules/.lucid-shipped"
+
 if [[ $WITH_HYPR -eq 1 ]]; then
     step "Setting up Hyprland"
 
@@ -912,15 +1175,71 @@ if [[ $WITH_HYPR -eq 1 ]]; then
         fi
     fi
 
+    # a config of your own still gets the one module lumen's file dialogs need
+    # (modules/lumen.lua): every app's open and save dialog is lumen either way,
+    # and without it they tile and gtk 3 apps keep their own
+    if [[ $DO_HYPR -eq 0 && -f "$HYPR_DIR/hyprland.lua" ]]; then
+        add_hypr_module lumen "$SRC/support/hypr/modules/lumen.lua"
+    fi
+
     if [[ $DO_HYPR -eq 1 ]]; then
         if [[ $HAS_HYPR_CFG -eq 1 ]]; then
             cp -r "$HYPR_DIR" "$HYPR_DIR.backup-$STAMP"
             say "  your hypr config -> $HYPR_DIR.backup-$STAMP"
         fi
+        # none: Hyprland writes its own default once Lucid's is moved aside
+        if [[ $HYPR_IS_LUCID -eq 0 ]]; then
+            if [[ $HAS_HYPR_CFG -eq 1 ]]; then remember hypr "$HYPR_DIR.backup-$STAMP"; else remember hypr none; fi
+        fi
         mkdir -p "$HYPR_DIR/modules" "$HYPR_DIR/scripts"
+        # on a refresh every module is checked against the one in place, so it
+        # can say what it changed: a module new in this release, one a release
+        # changed, and one you edited yourself, which is replaced as well but
+        # named, its edit kept in the backup. the modules Settings writes
+        # (lucid-*.lua) are not Lucid's to ship and are never touched
+        hypr_new=(); hypr_changed=(); hypr_edited=(); hypr_same=0
+        if [[ $HYPR_IS_LUCID -eq 1 ]]; then
+            for f in "$SRC/support/hypr/modules/"*.lua; do
+                m=$(basename "$f")
+                if [[ ! -f "$HYPR_DIR/modules/$m" ]]; then
+                    hypr_new+=("$m")
+                elif cmp -s "$f" "$HYPR_DIR/modules/$m"; then
+                    hypr_same=$((hypr_same + 1))
+                elif [[ -f "$HYPR_SHIPPED" ]] \
+                     && ! grep -qxF "$(sha256sum < "$HYPR_DIR/modules/$m" | cut -d' ' -f1)  $m" "$HYPR_SHIPPED"; then
+                    hypr_edited+=("$m")
+                else
+                    hypr_changed+=("$m")
+                fi
+            done
+        fi
         cp "$SRC/support/hypr/hyprland.lua" "$HYPR_DIR/hyprland.lua"
         cp "$SRC/support/hypr/modules/"*.lua "$HYPR_DIR/modules/"
+        (cd "$SRC/support/hypr/modules" && sha256sum -- *.lua) > "$HYPR_SHIPPED"
         install -m755 "$SRC/support/hypr/scripts/reload.sh" "$HYPR_DIR/scripts/reload.sh"
+        # the keyboard already typed on, so Hyprland does not start in US:
+        # GNOME's input sources, else KDE's, else the system's. Settings > Input still wins
+        KB_LAYOUT=""; KB_VARIANT=""
+        kb_gnome=$(gsettings get org.gnome.desktop.input-sources sources 2>/dev/null | grep -o "'xkb', '[^']*'" | cut -d"'" -f4 || true)
+        if [[ -n "$kb_gnome" ]]; then
+            # us+intl is layout us, variant intl
+            while read -r e; do
+                KB_LAYOUT+=",${e%%+*}"
+                if [[ $e == *+* ]]; then KB_VARIANT+=",${e#*+}"; else KB_VARIANT+=","; fi
+            done <<< "$kb_gnome"
+            KB_LAYOUT=${KB_LAYOUT#,}; KB_VARIANT=${KB_VARIANT#,}
+        elif grep -qs '^LayoutList=.' "$HOME/.config/kxkbrc"; then
+            KB_LAYOUT=$(sed -n 's/^LayoutList=//p' "$HOME/.config/kxkbrc" | head -1)
+            KB_VARIANT=$(sed -n 's/^VariantList=//p' "$HOME/.config/kxkbrc" | head -1)
+        else
+            KB_LAYOUT=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Layout: //p' || true)
+            KB_VARIANT=$(localectl status 2>/dev/null | sed -n 's/^ *X11 Variant: //p' || true)
+        fi
+        # xkb names only, since they go into a sed and a lua string
+        if [[ $KB_LAYOUT =~ ^[A-Za-z0-9_,-]+$ && $KB_VARIANT =~ ^[A-Za-z0-9_,-]*$ && "$KB_LAYOUT/$KB_VARIANT" != "us/" ]]; then
+            sed -i -E "s/^([[:space:]]*kb_layout  = )\"[^\"]*\"/\1\"$KB_LAYOUT\"/; s/^([[:space:]]*kb_variant = )\"[^\"]*\"/\1\"$KB_VARIANT\"/" "$HYPR_DIR/modules/input.lua"
+            say "  keyboard        $KB_LAYOUT, as on this system"
+        fi
         # a hyprland.conf left beside hyprland.lua is ambiguous - Hyprland
         # reads one of them and you cannot tell which, so the install looks
         # like it did nothing. the full directory is already backed up above
@@ -947,7 +1266,17 @@ if [[ $WITH_HYPR -eq 1 ]]; then
             fi
         fi
         HYPR_LUA_INSTALLED=1
-        say "  hyprland.lua + $(ls "$SRC/support/hypr/modules" | wc -l) modules -> $HYPR_DIR"
+        if [[ $HYPR_IS_LUCID -eq 1 ]]; then
+            say "  checked all $(ls "$SRC/support/hypr/modules/"*.lua | wc -l) modules: $hypr_same already current"
+            (( ${#hypr_new[@]} )) && say "  new:     ${hypr_new[*]}"
+            (( ${#hypr_changed[@]} )) && say "  updated: ${hypr_changed[*]}"
+            if (( ${#hypr_edited[@]} )); then
+                warn "  you had edited ${hypr_edited[*]} — now Lucid's again"
+                say "  ${dim}your versions are in $HYPR_DIR.backup-$STAMP/modules${r}"
+            fi
+        else
+            say "  hyprland.lua + $(ls "$SRC/support/hypr/modules/"*.lua | wc -l) modules -> $HYPR_DIR"
+        fi
         say "  ${dim}binds, window rules, blur, animations and autostart come with it${r}"
         # a refresh replaces hyprland.lua whole, but a require added to it
         # since the last run - hyprmod's require("hyprland-gui"), a module
@@ -976,14 +1305,64 @@ if [[ $WITH_HYPR -eq 1 ]]; then
         mkdir -p "$LUCID_DIR"
         if [[ -s "$LUCID_DIR/keybinds.json" ]]; then
             say "  ${dim}keeping existing $LUCID_DIR/keybinds.json${r}"
+            # SUPER+E ran nautilus before lumen. still set to that it is the old
+            # default rather than a choice, so it opens lumen now; a file manager
+            # you picked yourself stays
+            if grep -qE '"cmd"[[:space:]]*:[[:space:]]*"nautilus( --new-window)?"' "$LUCID_DIR/keybinds.json"; then
+                # the file is one bind a line, as Settings writes it, so only that
+                # line changes and the rest of the file stays exactly as it was
+                if python3 - "$LUCID_DIR/keybinds.json" <<'PY'
+import json, re, sys
+path = sys.argv[1]
+lumen = "$HOME/.config/quickshell/lucidlumen/lumen"
+lines = open(path, encoding="utf-8").read().split("\n")
+cmd = re.compile(r'("cmd"\s*:\s*)"nautilus( --new-window)?"')
+hits = [i for i, l in enumerate(lines) if re.search(r'"id"\s*:\s*"files"', l) and cmd.search(l)]
+if len(hits) != 1:
+    sys.exit(1)
+lines[hits[0]] = cmd.sub(lambda m: m.group(1) + json.dumps(lumen), lines[hits[0]], count=1)
+text = "\n".join(lines)
+data = json.loads(text)
+binds = data.get("binds", []) if isinstance(data, dict) else data
+if not any(isinstance(b, dict) and b.get("id") == "files" and b.get("cmd") == lumen for b in binds):
+    sys.exit(1)
+open(path, "w", encoding="utf-8").write(text)
+PY
+                then
+                    say "  SUPER+E opens lumen now (it opened nautilus)"
+                else
+                    say "  ${dim}SUPER+E still opens nautilus; Settings > Keybinds can point it at lumen${r}"
+                fi
+            fi
+            # SUPER+V only toggled floating before it gave a window a size. still
+            # that plain toggle it is the old default rather than a choice, so it
+            # takes the shipped one; a float bind you changed yourself stays
+            if python3 - "$LUCID_DIR/keybinds.json" "$SRC/support/hypr/keybinds.json" <<'PY'
+import json, re, sys
+path, shipped = sys.argv[1:3]
+old = json.dumps('hl.dsp.window.float({ action = "toggle" })')
+new = next(b["lua"] for b in json.load(open(shipped, encoding="utf-8"))["binds"] if b.get("id") == "float")
+lines = open(path, encoding="utf-8").read().split("\n")
+hits = [i for i, l in enumerate(lines) if re.search(r'"id"\s*:\s*"float"', l) and old in l]
+if len(hits) != 1:
+    sys.exit(1)
+lines[hits[0]] = lines[hits[0]].replace(old, json.dumps(new), 1)
+text = "\n".join(lines)
+json.loads(text)
+open(path, "w", encoding="utf-8").write(text)
+PY
+            then
+                say "  floating a window now sets it to 1366x768, centred"
+            fi
         else
             cp "$SRC/support/hypr/keybinds.json" "$LUCID_DIR/keybinds.json"
             say "  keybinds -> $LUCID_DIR/keybinds.json"
         fi
 
         # the binds shell out to these, so a missing one is a dead key rather
-        # than a visible error. worth saying now, not after the first F-key
-        for c in "${PICK_DEFAULT[files]:-thunar}" playerctl wpctl brightnessctl swappy grim; do
+        # than a visible error. worth saying now, not after the first F-key.
+        # the terminal is whichever the picker chose, or the shipped foot
+        for c in "${PICK_DEFAULT[terminal]:-foot}" playerctl wpctl brightnessctl swappy grim; do
             command -v "$c" &>/dev/null || warn "  $c is missing — the binds that use it will do nothing"
         done
 
@@ -1040,10 +1419,50 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         say "  fish repaints the terminal palette at each prompt"
     fi
     # the sddm theme lives outside $HOME, so it is the one thing here that
-    # needs root. skipped entirely when sddm is not installed, and it never
-    # switches the active theme - that stays the user's call. root keeps the
-    # theme; every account paints its own corner of it without a password
-    if [[ -d /usr/share/sddm/themes ]]; then
+    # needs root. root keeps the theme; every account paints its own corner
+    # of it without a password
+    # sddm installed is not sddm in use, so the display manager that starts is
+    # what counts. moving off another one is always asked: -y alone keeps it,
+    # -y with --login-screen is the yes
+    DM_UNIT=$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)
+    DM_UNIT=${DM_UNIT##*/}; CUR_DM=${DM_UNIT%.service}
+    # ly and xdm start without that alias, so enable -f would not replace them
+    EXTRA_DM=()
+    for u in /etc/systemd/system/multi-user.target.wants/ly@*.service /etc/systemd/system/graphical.target.wants/xdm.service; do
+        [[ -L "$u" ]] && EXTRA_DM+=("${u##*/}")
+    done
+    if [[ -z "$CUR_DM" && ${#EXTRA_DM[@]} -gt 0 ]]; then
+        CUR_DM=${EXTRA_DM[0]%%@*}; CUR_DM=${CUR_DM%.service}
+    fi
+    case $CUR_DM in
+        gdm|lxdm|xdm) DM_NAME=${CUR_DM^^} ;;
+        lightdm)      DM_NAME=LightDM ;;
+        plasmalogin)  DM_NAME="Plasma Login" ;;
+        ly)           DM_NAME=Ly ;;
+        *)            DM_NAME=$CUR_DM ;;
+    esac
+    SDDM_SWITCH=0
+    if [[ $WITH_SDDM -eq 1 && $CUR_DM != sddm ]]; then
+        if [[ $SDDM_CURRENT -eq 1 || $ASSUME_YES -eq 0 ]] \
+            && ask "  Make SDDM your login screen${DM_NAME:+ instead of $DM_NAME}, with Lucid's theme? (from the next restart)"; then
+            # enable -f takes over the display-manager alias; the running one is left alone
+            if sudo pacman -S --needed --noconfirm sddm && sudo systemctl enable -f sddm.service \
+                && { [[ ${#EXTRA_DM[@]} -eq 0 ]] || sudo systemctl disable "${EXTRA_DM[@]}"; }; then
+                SDDM_SWITCH=1
+                SDDM_CURRENT=1
+                # the units uninstall.sh enables again; none = nothing started at boot
+                DM_BEFORE=$(echo $DM_UNIT "${EXTRA_DM[@]}")
+                remember dm "${DM_BEFORE:-none}"
+            else
+                warn "could not switch the login screen to sddm; skipping its theme"
+                WITH_SDDM=0
+            fi
+        else
+            WITH_SDDM=0
+            say "  ${dim}login screen left as it is${DM_NAME:+ ($DM_NAME)}, without Lucid's theme${r}"
+        fi
+    fi
+    if [[ $WITH_SDDM -eq 1 ]]; then
         SDDM_THEME_DIR=/usr/share/sddm/themes/lucid
         # a fingerprint at the login screen needs two lines in sddm's pam
         # service, so it is asked for once and then kept on every re-run
@@ -1055,7 +1474,9 @@ if [[ $WITH_THEMING -eq 1 ]]; then
                 SDDM_FINGER=(--fingerprint)
             fi
         fi
-        if sudo bash "$SRC/support/sddm/install-theme.sh" "$SDDM_THEME_DIR" "${SDDM_FINGER[@]}"; then
+        SDDM_SET=()
+        [[ $SDDM_CURRENT -eq 0 ]] || SDDM_SET=(--current)
+        if sudo bash "$SRC/support/sddm/install-theme.sh" "$SDDM_THEME_DIR" "${SDDM_FINGER[@]}" "${SDDM_SET[@]}"; then
             say "  sddm theme      -> $SDDM_THEME_DIR"
             # the theme no longer carries a shared wallpaper, so paint this
             # account's corner now rather than at its next login. it reads
@@ -1065,7 +1486,13 @@ if [[ $WITH_THEMING -eq 1 ]]; then
             fi
             # /etc/sddm.conf outranks /etc/sddm.conf.d, so point at the file
             # that actually wins rather than at the tidier-looking drop-in
-            say "    enable it with: Current=lucid under [Theme] in /etc/sddm.conf"
+            if [[ $SDDM_SWITCH -eq 1 ]]; then
+                say "    sddm is your login screen from the next restart, with this theme"
+            elif [[ $SDDM_CURRENT -eq 1 ]]; then
+                say "    the login screen shows it from the next login"
+            else
+                say "    enable it with: Current=lucid under [Theme] in /etc/sddm.conf (or --login-screen)"
+            fi
         else
             warn "could not install the sddm theme (needs sudo); skipping"
         fi
@@ -1104,6 +1531,13 @@ if [[ $WITH_THEMING -eq 1 ]]; then
     # installs.ini: an empty *.Default* folder it never opens often sorts first
     FF_PROFILE=$(find "$HOME/.mozilla/firefox" -maxdepth 1 -type d -name '*.default-release' 2>/dev/null | head -1 || true)
     ZEN_PROFILE=$("$LUCID_DIR/setup-zen.sh" profile 2>/dev/null || true)
+    # a zen that has never run has no profile, and on a fresh install that is
+    # every one: nothing here would add its colours and nothing would later. one
+    # start with no window makes the profile its first launch would have
+    if [[ -z "$ZEN_PROFILE" ]] && "$LUCID_DIR/setup-zen.sh" first-run 2>/dev/null; then
+        ZEN_PROFILE=$("$LUCID_DIR/setup-zen.sh" profile 2>/dev/null || true)
+        say "  zen -> made its profile, so it opens in your colours"
+    fi
 
     # zen's colours used to be rendered straight into userChrome.css, which
     # replaced anything the user kept there, and sometimes into the wrong
@@ -1155,11 +1589,11 @@ if [[ $WITH_THEMING -eq 1 ]]; then
     add_template hyprland       "$TPL/hyprland-colors.lua"     '~/.config/hypr/colors.conf'    "dir:$HOME/.config/hypr"
     add_template kitty          "$TPL/kitty.conf"              '~/.config/kitty/matugen-colors.conf' "cmd:kitty" 'killall -SIGUSR1 kitty 2>/dev/null || true'
     add_template foot           "$TPL/foot.ini"                '~/.config/foot/lucid-colors.ini' "cmd:foot"
-    add_template tmux            "$TPL/tmux.tmuxtheme"         '~/.config/tmux/plugins/catppuccin-tmux/catppuccin-caelestia.tmuxtheme' "dir:$HOME/.config/tmux/plugins/catppuccin-tmux" 'tmux source-file ~/.config/tmux/tmux.conf 2>/dev/null || true'
-    add_template opencode        "$TPL/opencode.json"          '~/.config/opencode/themes/lucid.json' "cmd:opencode"
+    add_template tmux           "$TPL/tmux.tmuxtheme"          '~/.config/tmux/plugins/catppuccin-tmux/catppuccin-caelestia.tmuxtheme' "dir:$HOME/.config/tmux/plugins/catppuccin-tmux" 'tmux source-file ~/.config/tmux/tmux.conf 2>/dev/null || true'
+    add_template opencode       "$TPL/opencode.json"           '~/.config/opencode/themes/lucid.json' "cmd:opencode"
     # no dir: guard on these two. gtk only creates ~/.config/gtk-{3,4}.0 once
     # an app writes a setting there, so on a fresh machine the guard skipped
-    # both templates, matugen never wrote colors.css, and nautilus kept its
+    # both templates, matugen never wrote colors.css, and gtk apps kept their
     # stock colours forever. add_template creates the directory itself.
     add_template gtk3           "$TPL/gtk-colors.css"          '~/.config/gtk-3.0/colors.css'
     add_template gtk4           "$TPL/gtk-colors.css"          '~/.config/gtk-4.0/colors.css'
@@ -1258,7 +1692,7 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         fi
     fi
 
-    # GTK apps - Nautilus included - only read colors.css if gtk.css imports it
+    # GTK apps only read colors.css if gtk.css imports it
     for gtkver in 3.0 4.0; do
         gtkdir="$HOME/.config/gtk-$gtkver"
         mkdir -p "$gtkdir"
@@ -1275,26 +1709,17 @@ if [[ $WITH_THEMING -eq 1 ]]; then
     # a checklist rather than one blanket question: each item only touches the
     # file it names, and is backed up first because the user owns it
     if [[ $WITH_LOOK -eq 1 ]]; then
-        # inline checkbox picker, drawn in place like pick_apps. nothing starts
-        # ticked
         pick_look() {
-            local -a label=() note=()
+            local -a label=() note=() keys=()
             local -A on=()
-            local cur=0 lines=0 i key k2 k3 mark skip="" quit="" row changed=0
+            local rec l k n cur=0 lines=0 i key k2 k3 mark skip="" quit="" row changed=0
 
             # only an installed tool gets a row; nothing installed, nothing to ask
-            if command -v fastfetch &>/dev/null; then
-                i=${#label[@]}
-                label+=(Fastfetch); note+=("support/look/fastfetch.jsonc")
-            fi
-            if command -v foot &>/dev/null; then
-                i=${#label[@]}
-                label+=(foot); note+=("palette include")
-            fi
-            if command -v kitty &>/dev/null; then
-                i=${#label[@]}
-                label+=(kitty); note+=("config, matugen include, glass include, shell fish")
-            fi
+            for rec in "${LOOK_ROWS[@]}"; do
+                IFS='|' read -r _ _ l k n <<< "$rec"
+                command -v "$k" &>/dev/null || continue
+                label+=("$l"); note+=("$n"); keys+=("$k")
+            done
 
             LOOK_SELECTED=()
             if (( ${#label[@]} == 0 )); then
@@ -1383,7 +1808,7 @@ if [[ $WITH_THEMING -eq 1 ]]; then
                 return 0
             fi
             for i in "${!label[@]}"; do
-                if [[ -n ${on[$i]:-} ]]; then LOOK_SELECTED[${label[i],,}]=1; fi
+                if [[ -n ${on[$i]:-} ]]; then LOOK_SELECTED[${keys[i]}]=1; fi
             done
             local picked="none"
             (( ${#LOOK_SELECTED[@]} )) && picked="${!LOOK_SELECTED[*]}"
@@ -1391,7 +1816,21 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         }
 
         LOOK_SELECTED=()
-        if [[ $ASSUME_YES -eq 0 && -t 0 ]]; then pick_look; fi
+        if [[ -n "$LOOK_GIVEN" ]]; then
+            select_look "$LOOK_GIVEN"
+        elif [[ $ASSUME_YES -eq 0 && -t 0 && -z "${LUCID_UPDATER:-}" ]]; then
+            pick_look
+        fi
+        # a tick for something not installed has nothing to style, as in the
+        # picker, which never offers one
+        if (( ${#LOOK_SELECTED[@]} )); then
+            for i in "${!LOOK_SELECTED[@]}"; do
+                if ! command -v "$i" &>/dev/null; then
+                    unset "LOOK_SELECTED[$i]"
+                    say "  ${dim}$i is not installed, so the look skips it${r}"
+                fi
+            done
+        fi
 
         # fastfetch - its keys, title and logo are ANSI 32 (color2), which
         # every Lucid theme paints the primary, so it follows the theme. a
@@ -1552,46 +1991,14 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         if [[ $HYPR_LUA_INSTALLED -eq 1 ]]; then
             say "  ${dim}blur comes from modules/decorations.lua${r}"
         elif [[ -f "$HYPR_DIR/hyprland.lua" ]]; then
-            mkdir -p "$HYPR_DIR/modules"
-            cp "$SRC/support/look/lucid-look.lua" "$HYPR_DIR/modules/lucid-look.lua"
+            add_hypr_module lucid-look "$SRC/support/look/lucid-look.lua"
             # per-app glass rides along: Settings > Glass writes lucid-glass.lua
             # and this is the module that reads it
-            cp "$SRC/support/hypr/modules/glass.lua" "$HYPR_DIR/modules/glass.lua"
+            add_hypr_module glass "$SRC/support/hypr/modules/glass.lua"
             # and so do the options Settings > Windows sets, in lucid-settings.lua
-            cp "$SRC/support/hypr/modules/settings.lua" "$HYPR_DIR/modules/settings.lua"
+            add_hypr_module settings "$SRC/support/hypr/modules/settings.lua"
             # and the apps and variables Settings > Startup keeps, in lucid-startup.lua
-            cp "$SRC/support/hypr/modules/startup.lua" "$HYPR_DIR/modules/startup.lua"
-            if grep -q 'require("modules.lucid-look")' "$HYPR_DIR/hyprland.lua"; then
-                say "  ${dim}hyprland.lua already requires modules.lucid-look${r}"
-            else
-                cp "$HYPR_DIR/hyprland.lua" "$HYPR_DIR/hyprland.lua.backup-$STAMP"
-                printf '\nrequire("modules.lucid-look")\n' >> "$HYPR_DIR/hyprland.lua"
-                say "  hyprland.lua now requires modules.lucid-look"
-            fi
-            if grep -q 'require("modules.glass")' "$HYPR_DIR/hyprland.lua"; then
-                say "  ${dim}hyprland.lua already requires modules.glass${r}"
-            else
-                [[ -f "$HYPR_DIR/hyprland.lua.backup-$STAMP" ]] \
-                    || cp "$HYPR_DIR/hyprland.lua" "$HYPR_DIR/hyprland.lua.backup-$STAMP"
-                printf '\nrequire("modules.glass")\n' >> "$HYPR_DIR/hyprland.lua"
-                say "  hyprland.lua now requires modules.glass"
-            fi
-            if grep -q 'require("modules.settings")' "$HYPR_DIR/hyprland.lua"; then
-                say "  ${dim}hyprland.lua already requires modules.settings${r}"
-            else
-                [[ -f "$HYPR_DIR/hyprland.lua.backup-$STAMP" ]] \
-                    || cp "$HYPR_DIR/hyprland.lua" "$HYPR_DIR/hyprland.lua.backup-$STAMP"
-                printf '\nrequire("modules.settings")\n' >> "$HYPR_DIR/hyprland.lua"
-                say "  hyprland.lua now requires modules.settings"
-            fi
-            if grep -q 'require("modules.startup")' "$HYPR_DIR/hyprland.lua"; then
-                say "  ${dim}hyprland.lua already requires modules.startup${r}"
-            else
-                [[ -f "$HYPR_DIR/hyprland.lua.backup-$STAMP" ]] \
-                    || cp "$HYPR_DIR/hyprland.lua" "$HYPR_DIR/hyprland.lua.backup-$STAMP"
-                printf '\nrequire("modules.startup")\n' >> "$HYPR_DIR/hyprland.lua"
-                say "  hyprland.lua now requires modules.startup"
-            fi
+            add_hypr_module startup "$SRC/support/hypr/modules/startup.lua"
         elif [[ -f "$HYPR_DIR/hyprland.conf" ]]; then
             cp "$SRC/support/look/lucid-look.conf" "$HYPR_DIR/lucid-look.conf"
             if grep -q "lucid-look.conf" "$HYPR_DIR/hyprland.conf"; then
@@ -1698,11 +2105,11 @@ if [[ $HYPR_LUA_INSTALLED -eq 1 ]]; then
     SUPER            launcher        SUPER+Tab    workspaces
     SUPER+I          settings        SUPER+T      theme picker
     SUPER+period     emoji           SUPER+B      wallpaper
-    SUPER+P          commands        SUPER+E      files
-    SUPER+C          close window    SUPER+V      float
-    SUPER+Return     terminal        SUPER+W      Zen browser
-    SUPER+Escape     session         SUPER+F10    lock
-    CTRL+ALT+R       reload hypr     CTRL+ALT+TAB switch windows
+    SUPER+E          files (lumen)   SUPER+Return terminal
+    SUPER+C          editor          SUPER+W      Zen browser
+    SUPER+Q          close window    SUPER+Z      float
+    Print            screenshot      SUPER+F10    lock
+    CTRL+ALT+R       reload hypr     CTRL+ALT+Tab switch windows
 
   Special workspaces slide over whatever you are on; the same keys hide them.
   SUPER+Shift plus the same key moves the focused window there:
@@ -1733,6 +2140,24 @@ else
   Or run ${b}./install.sh --with-hypr${r} to take Lucid's config wholesale.
 
 EOF
+    # the installer window says the same thing on its last page
+    [[ -z "${LUCID_UPDATER:-}" ]] || printf '@@lucid:hypr-kept\n'
+fi
+
+# from another desktop none of the above is live until a login into Hyprland
+if [[ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+    HERE=${XDG_CURRENT_DESKTOP:-}
+    if [[ -n "$HERE" ]]; then
+        say "  ${b}You are on ${HERE##*:} right now, and Lucid runs on Hyprland.${r}"
+        say "  Log out and choose Hyprland on the login screen."
+    else
+        say "  ${b}Lucid runs on Hyprland.${r} Start it with ${b}start-hyprland${r}, or"
+        say "  choose Hyprland on your login screen."
+    fi
+    [[ $HYPR_LUA_INSTALLED -eq 1 ]] || say "  Add the autostart line above to your config first."
+    [[ -z "$HERE" ]] || say "  ${HERE##*:} stays on that list to go back to."
+    say "  ./uninstall.sh takes Lucid out again."
+    say ""
 fi
 
 if [[ $DEPS_OK -eq 0 ]]; then

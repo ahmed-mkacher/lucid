@@ -31,6 +31,8 @@ Item {
     property alias overlayContent: overlayHolder.data
     property bool overlayOpen: false
     property Item overlayItem: null
+    // in hand in edit mode: over its neighbours, and on the full bar a pill of its own
+    property bool editLifted: false
 
     readonly property int morphDuration: Theme.barDurEnter
     readonly property var morphEasing: Theme.easeEmphasizedDecel
@@ -119,6 +121,22 @@ Item {
 
     }
 
+    // a height in the pill's own coordinates, in the overlay's. On the bottom edge
+    // the overlay stands upright, turned over its own height, so it counts from
+    // the other end; worked out rather than mapped, so it follows the overlay as
+    // it grows instead of catching it halfway
+    function overlayFromPill(y) {
+        return Prefs.barBottom ? overlayHolder.height - y : y;
+    }
+
+    // where something `h` tall the module lays over the screen goes in the
+    // overlay: `gap` off `fromY`, going away from the bar, so up from it on the
+    // bottom edge
+    function overlayY(fromY, gap, h) {
+        const edge = pill.overlayFromPill(fromY);
+        return Prefs.barBottom ? edge - gap - h : edge + gap;
+    }
+
     // the id the bar knows this pill by
     function moduleId() {
         const map = pill.hostWindow && pill.hostWindow.moduleById ? pill.hostWindow.moduleById : {};
@@ -132,6 +150,52 @@ Item {
 
     function beginTransition() {
         panelTransitionTimer.restart();
+        if (pill.anyOpen && !openWobble.running) {
+            pill.resizeFrom = pill.popupMode ? shell.height : pill.height;
+            resizeWobble.restart();
+        }
+    }
+
+    // tied to a neighbour, or to the screen edge by flares, a pill only bobs
+    readonly property bool jellyPinned: pill.joined || Prefs.barFlush || pill.notchedPopup
+    property real resizeFrom: 0
+
+    // a soft cap, so a tall panel bends about as far as a short one
+    function jellyAmp(rel, size) {
+        return Math.min(rel, Theme.dp(26) / Math.max(1, size));
+    }
+
+    // kicked where the morph has slowed to the spring's pace, so it carries on past
+    function wobbleOpen(open) {
+        if (open) {
+            jelly.kickAfter(pill.jellyAmp(0.06, pill.popupMode ? pill.popupHeight : pill.openHeight), Math.round(pill.morphDuration * 0.42));
+        } else if (pill.popupMode) {
+            jelly.rest();
+            pillJelly.kickAfter(-0.15, Math.round(Theme.barDurExit * 0.9));
+        } else {
+            jelly.kickAfter(-0.15, Math.round(pill.morphDuration * 0.7));
+        }
+        openWobble.restart();
+    }
+
+    // an open and a resize in one go wobble once
+    Timer {
+        id: openWobble
+
+        interval: pill.morphDuration
+    }
+
+    Timer {
+        id: resizeWobble
+
+        interval: Math.round(pill.morphDuration * 0.42)
+        onTriggered: {
+            const to = pill.popupMode ? pill.popupHeight : pill.openHeight;
+            const dh = to - pill.resizeFrom;
+            if (pill.anyOpen && !openWobble.running && Math.abs(dh) > Theme.dp(6))
+                jelly.kick((dh > 0 ? 1 : -1) * pill.jellyAmp(0.035, to));
+
+        }
     }
 
     readonly property bool anyOpen: pill.expanded || pill.altOpen
@@ -145,8 +209,27 @@ Item {
     property int popupMorphDuration: pill.morphDuration
     property var popupMorphCurve: Theme.easeEmphasizedDecel
 
+    // a close takes as long as the open, but slow at first and soft at the end:
+    // the enter curve went most of the way in its first frame, and whatever the
+    // panel pushed aside jumped back. only while it closes: the face's own width
+    // changes keep the enter curve
+    property bool closing: false
+    readonly property var closeCurve: [0.4, 0, 0.2, 1, 1, 1]
+
+    Timer {
+        id: closingTimer
+
+        interval: pill.morphDuration
+        onTriggered: pill.closing = false
+    }
+
     function syncFadeTimings() {
         var open = pill.expanded || pill.altOpen;
+        pill.closing = !open;
+        if (open)
+            closingTimer.stop();
+        else
+            closingTimer.restart();
         pill.popupMorphDuration = open ? pill.morphDuration : Theme.barDurExit;
         pill.popupMorphCurve = open ? Theme.easeEmphasizedDecel : Theme.easeEmphasizedAccel;
         pill.panelFadePause = Theme.barMs(pill.expanded ? 150 : 0);
@@ -179,14 +262,19 @@ Item {
         return limits && limits[corner] !== undefined ? Math.max(0, Math.min(v, limits[corner])) : v;
     }
 
-    // growing sideways would run into a joined neighbour, so a joined pill lights
-    // up in place instead
-    readonly property bool hoverLift: Prefs.barHoverGrow > 0 && pill.compactHovered && !pill.anyOpen && pill.shown && !pill.joined
+    // growing sideways would run into a joined neighbour, or a notch's own edge
+    // blends, so those light up in place instead, blends and all
+    readonly property bool hoverLift: Prefs.barHoverGrow > 0 && pill.compactHovered && !pill.anyOpen && pill.shown && !pill.joined && !Prefs.barNotch
     property real hoverGrow: pill.hoverLift ? Math.min(Theme.dp(Prefs.barHoverGrow), Math.max(0, Theme.dp(Prefs.barSpacing) / 2)) : 0
 
     property int hoverGrowDuration: Theme.barMs(150)
 
-    onCompactHoveredChanged: pill.hoverGrowDuration = Theme.barMs(pill.compactHovered ? 150 : 220)
+    onCompactHoveredChanged: {
+        pill.hoverGrowDuration = Theme.barMs(pill.compactHovered ? 150 : 220);
+        if (pill.compactHovered && !pill.anyOpen && pill.shown)
+            (pill.popupMode ? pillJelly : jelly).kick(-0.07);
+
+    }
 
     Behavior on hoverGrow {
         NumberAnimation {
@@ -203,7 +291,8 @@ Item {
     // pill promotes it to an ordinary clicked-open panel, grab and all.
     // off for a pill that is only a button, with nothing to unfold
     property bool opensOnHover: true
-    readonly property bool hoverOpens: Prefs.barHoverOpen && pill.shown && pill.opensOnHover
+    // not while the launcher stands on a bottom bar: a hover would shut it again
+    readonly property bool hoverOpens: Prefs.barHoverOpen && pill.shown && pill.opensOnHover && !Edit.active && !(pill.hostWindow && pill.hostWindow.launcherUp === true)
     property bool hoverOpen: false
     readonly property bool surfaceHovered: pill.compactHovered || shellHover.hovered || pillHover.hovered
 
@@ -274,10 +363,13 @@ Item {
     readonly property int pillTopRadius: Prefs.barFlush ? 0 : Prefs.barPillRadius
     // on the full bar the strip behind already paints the resting pill, so the
     // pill itself only shows a hover tint
-    readonly property color restingColor: Prefs.barFull ? Theme.alpha(Theme.bg, 0) : Theme.bg
+    readonly property color restingColor: Prefs.barFull && !pill.editLifted ? Theme.alpha(Theme.bg, 0) : Theme.bg
     // still taller than the pill: a closing panel keeps its colour until it has
     // folded away, or on the full bar its fading contents float over the desktop
     readonly property bool surfaceOpen: pill.anyOpen || pill.height > pill.compactHeight + 0.5
+    // on the full bar the strip already paints the band an open panel stands in, so
+    // the panel paints only what hangs below it: both at once doubled the tint
+    readonly property bool bodyBelowStrip: Prefs.barFull && !pill.popupMode && pill.surfaceOpen && !pill.editLifted
     readonly property int barRadius: pill.popupMode ? Prefs.barPillRadius : pill.cornerRadius
     readonly property int barTopRadius: pill.popupMode ? pill.pillTopRadius : pill.topRadius
 
@@ -291,6 +383,7 @@ Item {
             pill.hoverOpen = false;
 
         panelTransitionTimer.restart();
+        pill.wobbleOpen(pill.anyOpen);
     }
 
     readonly property int popupWidth: pill.popupIsAlt ? pill.altWidth : pill.panelWidth
@@ -311,10 +404,16 @@ Item {
     readonly property bool popupOpen: pill.shown && pill.popupMode && (pill.notchedPopup ? shell.height > 0.5 : shell.y > 0.5)
     readonly property Item popupItem: shell
 
-    readonly property real surfaceX: -pill.hoverGrow
-    readonly property real surfaceY: 0
-    readonly property real surfaceWidth: pill.width + pill.hoverGrow * 2
-    readonly property real surfaceHeight: pill.popupMode ? pill.compactHeight : pill.height
+    readonly property real restX: -pill.hoverGrow
+    // the surface as painted, jelly and all: what the mask and the blur follow
+    readonly property real surfaceX: pill.restX + (pill.popupMode ? pillJelly.shiftX : jelly.shiftX)
+    readonly property real surfaceY: pill.popupMode ? pillJelly.shiftY : jelly.shiftY
+    readonly property real surfaceWidth: (pill.width + pill.hoverGrow * 2) * (pill.popupMode ? pillJelly.xScale : jelly.xScale)
+    readonly property real surfaceHeight: pill.popupMode ? pill.compactHeight * pillJelly.yScale : pill.height * jelly.yScale
+    readonly property real popupPaintX: shell.x + jelly.shiftX
+    readonly property real popupPaintY: shell.y + jelly.shiftY
+    readonly property real popupPaintWidth: shell.width * jelly.xScale
+    readonly property real popupPaintHeight: shell.height * jelly.yScale
     // the corners ModuleRegion's mask and blur follow
     readonly property real barTopLeftRadius: pill.popupMode ? pillRect.topLeftRadius : shell.topLeftRadius
     readonly property real barTopRightRadius: pill.popupMode ? pillRect.topRightRadius : shell.topRightRadius
@@ -331,12 +430,15 @@ Item {
 
     implicitWidth: !pill.shown ? 0 : (pill.popupMode ? pill.compactWidth : pill.openWidth)
     implicitHeight: !pill.shown ? 0 : (pill.popupMode ? pill.compactHeight : pill.openHeight)
-    opacity: pill.shown ? 1 : 0
+    // an open panel standing over it: out of the way until it shuts, not cut off at its edge
+    readonly property bool covered: !!pill.hostWindow && !!pill.hostWindow.covers && pill.hostWindow.covers(pill)
+    opacity: pill.shown && !pill.covered ? 1 : 0
     scale: pill.shown ? 1 : 0.86
     transformOrigin: Item.Center
     visible: pill.opacity > 0.01
-    clip: !pill.popupMode && pill.anyOpen && !pill.overlayOpen
-    z: (pill.popupOpen || pill.overlayOpen) ? 100 : 1
+    clip: !pill.popupMode && pill.anyOpen && !pill.overlayOpen && !jelly.wobbling
+    // open in place, a panel stands over its neighbours, as wide as it may be
+    z: pill.editLifted ? 120 : ((pill.popupOpen || pill.overlayOpen) ? 100 : (pill.surfaceOpen && !pill.popupMode ? 50 : 1))
 
     Behavior on opacity {
         SequentialAnimation {
@@ -365,7 +467,7 @@ Item {
         NumberAnimation {
             duration: pill.exiting ? Theme.barMs(360) : pill.morphDuration
             easing.type: Easing.Bezier
-            easing.bezierCurve: pill.exiting ? Theme.curveStandard : pill.morphEasing
+            easing.bezierCurve: pill.exiting ? Theme.curveStandard : (pill.closing ? pill.closeCurve : pill.morphEasing)
         }
 
     }
@@ -383,6 +485,9 @@ Item {
         } else {
             contentExit.stop();
             contentEnter.restart();
+            if (pill.lookSettled)
+                (pill.popupMode ? pillJelly : jelly).kickAfter(0.08, Theme.barMs(120));
+
         }
     }
 
@@ -441,7 +546,7 @@ Item {
             NumberAnimation {
                 duration: pill.exiting ? 0 : pill.morphDuration
                 easing.type: Easing.Bezier
-                easing.bezierCurve: pill.morphEasing
+                easing.bezierCurve: pill.closing ? pill.closeCurve : pill.morphEasing
             }
 
         }
@@ -456,6 +561,13 @@ Item {
         width: (pill.overlayOpen && pill.hostWindow) ? Math.max(pill.width, pill.hostWindow.width - pill.x) : pill.width
         height: (pill.overlayOpen && pill.hostWindow) ? Math.max(pill.height, pill.hostWindow.height - pill.y) : pill.height
         z: 200
+
+        // the bar is mirrored on the bottom edge; the content stands upright
+        transform: Scale {
+            origin.y: overlayHolder.height / 2
+            yScale: Prefs.barBottom ? -1 : 1
+        }
+
     }
 
     Timer {
@@ -481,8 +593,8 @@ Item {
         id: pillRect
 
         visible: pill.popupMode
-        x: pill.surfaceX
-        y: pill.surfaceY
+        x: pill.restX
+        y: 0
         width: pill.width + pill.hoverGrow * 2
         height: pill.compactHeight
         color: pill.restingColor
@@ -492,6 +604,15 @@ Item {
         topRightRadius: pill.joinRight ? 0 : pill.pillTopRadius
         bottomLeftRadius: pill.capped(pill.hangCorners, "bl", pill.joinLeft ? 0 : Prefs.barPillRadius)
         bottomRightRadius: pill.capped(pill.hangCorners, "br", pill.joinRight ? 0 : Prefs.barPillRadius)
+        readonly property bool jellyWobbling: pillJelly.wobbling
+        transform: Jelly {
+            id: pillJelly
+
+            target: pillRect
+            anchorY: pill.jellyPinned ? 0 : 0.5
+            spread: pill.jellyPinned ? 0 : pillJelly.naturalSpread
+            frequency: 5
+        }
 
         HoverHandler {
             id: pillHover
@@ -535,10 +656,10 @@ Item {
         // a notched pop-up grows down out of the pill's bottom edge, flush
         width: pill.popupMode ? (pill.anyOpen ? pill.popupWidth : pill.compactWidth + (pill.notchedPopup ? 0 : pill.hoverGrow * 2)) : pill.width + pill.hoverGrow * 2
         height: pill.popupMode ? (pill.anyOpen ? pill.popupHeight : (pill.notchedPopup ? 0 : pill.compactHeight)) : pill.height
-        x: pill.popupMode && pill.anyOpen ? pill.popupX : (pill.notchedPopup ? 0 : pill.surfaceX)
-        y: pill.popupMode && (pill.anyOpen || pill.notchedPopup) ? pill.compactHeight + (pill.notchedPopup ? 0 : Theme.dp(Prefs.barPopupGap)) : pill.surfaceY
+        x: pill.popupMode && pill.anyOpen ? pill.popupX : (pill.notchedPopup ? 0 : pill.restX)
+        y: pill.popupMode && (pill.anyOpen || pill.notchedPopup) ? pill.compactHeight + (pill.notchedPopup ? 0 : Theme.dp(Prefs.barPopupGap)) : 0
         visible: !pill.popupMode || (pill.notchedPopup ? shell.height > 0.5 : shell.y > 0.5)
-        color: (pill.popupMode || pill.surfaceOpen) ? Theme.bg : pill.restingColor
+        color: (pill.popupMode || pill.surfaceOpen) && !pill.bodyBelowStrip ? Theme.bg : pill.restingColor
         radius: pill.cornerRadius
         // opened in place, the panel hangs from its own stretch of the group: the
         // shared top corners stay square, the bottom ones round off below it
@@ -549,6 +670,29 @@ Item {
         clip: true
         layer.enabled: pill.surfaceLayered
         layer.samples: 4
+        layer.smooth: jelly.wobbling
+        readonly property bool jellyWobbling: jelly.wobbling
+        // hung from its top edge while open, so it stays on the bar
+        transform: Jelly {
+            id: jelly
+
+            target: shell
+            anchorY: (pill.popupMode || pill.surfaceOpen || Prefs.barFlush) ? 0 : 0.5
+            spread: pill.jellyPinned ? 0 : jelly.naturalSpread
+            frequency: pill.surfaceOpen ? 3.2 : 5
+        }
+
+        // the panel below the strip. it starts where the strip ends on screen, so a
+        // bob of the jelly opens no gap between them
+        Rectangle {
+            visible: pill.bodyBelowStrip
+            y: Math.min(shell.height, pill.compactHeight / Math.max(0.5, jelly.yScale))
+            width: shell.width
+            height: Math.max(0, shell.height - y)
+            color: Theme.bg
+            bottomLeftRadius: shell.bottomLeftRadius
+            bottomRightRadius: shell.bottomRightRadius
+        }
 
         // handlers on the surface itself, so hovering the panel's own contents
         // still counts as hovering the pill
@@ -659,10 +803,10 @@ Item {
 
             }
 
-            // a joined pill doesn't grow on hover, so its stretch of the group lights up
+            // a joined pill or a notch doesn't grow on hover, so it lights up as its edge blends do
             Rectangle {
                 anchors.fill: parent
-                visible: pill.joined && opacity > 0
+                visible: (pill.joined || Prefs.barNotch) && opacity > 0
                 color: Theme.text
                 opacity: pill.compactHovered && !pill.anyOpen ? Theme.stateHover : 0
                 topLeftRadius: compactFace.parent ? compactFace.parent.topLeftRadius : 0
@@ -700,10 +844,12 @@ Item {
                 onEntered: pill.compactHovered = true
                 onExited: pill.compactHovered = false
                 onClicked: (mouse) => {
-                    // a right click opens this module's card in Settings
+                    // a right click opens this module's sheet in edit mode
                     if (mouse.button === Qt.RightButton) {
                         const id = pill.moduleId();
-                        if (id !== "")
+                        if (id !== "" && pill.hostWindow && pill.hostWindow.editModule)
+                            pill.hostWindow.editModule(id);
+                        else if (id !== "")
                             Prefs.openBarModule(id);
 
                         return ;
@@ -731,6 +877,13 @@ Item {
                 y: Math.round((compactFace.height - compactHolder.height) / 2)
                 width: pill.compactWidth
                 height: pill.compactHeight
+
+                // the bar is mirrored on the bottom edge; the content stands upright
+                transform: Scale {
+                    origin.y: compactHolder.height / 2
+                    yScale: Prefs.barBottom ? -1 : 1
+                }
+
             }
 
             Behavior on opacity {
@@ -773,6 +926,12 @@ Item {
 
             }
 
+            // the bar is mirrored on the bottom edge; the content stands upright
+            transform: Scale {
+                origin.y: altHolder.height / 2
+                yScale: Prefs.barBottom ? -1 : 1
+            }
+
         }
 
         Item {
@@ -785,7 +944,8 @@ Item {
 
             HyprlandFocusGrab {
                 active: pill.expanded && pill.focusGrabs && !pill.hoverOpen
-                windows: pill.hostWindow ? [pill.hostWindow] : []
+                // in edit mode the sheet beside it does not shut it
+                windows: pill.hostWindow ? [pill.hostWindow].concat(Edit.active ? Edit.windows : []) : []
                 onCleared: pill.expanded = false
             }
 
@@ -817,6 +977,12 @@ Item {
 
                 }
 
+            }
+
+            // the bar is mirrored on the bottom edge; the content stands upright
+            transform: Scale {
+                origin.y: panelHolder.height / 2
+                yScale: Prefs.barBottom ? -1 : 1
             }
 
         }

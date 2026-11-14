@@ -5,68 +5,40 @@ import qs.lucidui
 Column {
     id: page
 
-    readonly property var moduleList: Prefs.barModules
     // whether any corner on the bar blends into something
     readonly property bool blendsAnything: Prefs.barNotch || (Prefs.barPopupMode && Prefs.barPopupNotched) || Object.keys(Prefs.barJoinSet).length > 0
-    // the module whose card shows: the one a right click on the bar asked for,
-    // or the first
-    property string selectedModule: ""
-
-    function paneFlick() {
-        let p = page.parent;
-        while (p) {
-            if (p.contentY !== undefined && p.contentHeight !== undefined)
-                return p;
-
-            p = p.parent;
-        }
-        return null;
-    }
-
-    // brings the module's card into view, for a right click on the bar
-    function revealModule() {
-        const flick = page.paneFlick();
-        if (!flick)
-            return ;
-
-        const y = moduleCard.mapToItem(flick.contentItem, 0, 0).y;
-        flick.contentY = Math.max(0, Math.min(Math.max(0, flick.contentHeight - flick.height), y - 90));
-    }
-
-    Component.onCompleted: {
-        page.selectedModule = Prefs.barModuleFocus !== "" ? Prefs.barModuleFocus : Prefs.barModules[0].id;
-        if (Prefs.barModuleFocus !== "")
-            revealLater.start();
-
-    }
-
-    Timer {
-        id: revealLater
-
-        interval: 120
-        onTriggered: {
-            page.revealModule();
-            Prefs.barModuleFocus = "";
-        }
-    }
-
-    // asked again while the page is already up
-    Connections {
-        function onBarModuleFocusChanged() {
-            if (Prefs.barModuleFocus === "")
-                return ;
-
-            page.selectedModule = Prefs.barModuleFocus;
-            revealLater.restart();
-        }
-
-        target: Prefs
-    }
+    // shown in edit mode's sheet beside the bar itself, which needs no preview, and
+    // whose modules and their options have a sheet of their own
+    property bool inSheet: false
 
     spacing: Theme.dp(26)
 
     BarPreview {
         width: parent.width
+        visible: !page.inSheet
+    }
+
+    SettingCard {
+        title: "MODULES"
+        visible: !page.inSheet
+
+        SettingRow {
+            title: "Arrange the bar"
+            description: "Modules are arranged on the bar itself. In edit mode the desktop shades over: drag a module along the bar to move it, pull one down off the bar to take it out, click the link between two neighbours to join them, and right-click any of them for its looks and options."
+            enabled: Prefs.barEnabled
+            disabledReason: "The bar is switched off, so there is nothing to arrange."
+            showDivider: false
+
+            M3Button {
+                text: "Edit the bar"
+                variant: "filled"
+                iconPath: "edit"
+                enabled: Prefs.barEnabled
+                onClicked: Edit.enterFromSettings("bar", "")
+            }
+
+        }
+
     }
 
     SettingCard {
@@ -75,8 +47,7 @@ Column {
         SettingRow {
             title: "Bar style"
             resetKey: "barStyle"
-            description: "Islands float free of the screen edge. Notches sit flush against it, squaring off the corners that meet it. Full bar joins every module on one continuous strip across the top."
-            showDivider: false
+            description: "Islands float free of the screen edge. Notches sit flush against it, squaring off the corners that meet it. Full bar joins every module on one continuous strip across the screen."
 
             M3Segmented {
                 width: Math.max(Theme.dp(360), fitWidth)
@@ -98,6 +69,29 @@ Column {
 
         }
 
+        SettingRow {
+            title: "Position"
+            resetKey: "barPosition"
+            description: "The screen edge the bar sits on. Panels open away from it." + (Prefs.dockEnabled ? " On the bottom edge the dock steps aside and the launcher rises out of the bar, and the Apps module can bring the dock's apps onto it; the dock is back once the bar returns to the top." : "")
+            showDivider: false
+
+            M3Segmented {
+                width: Math.max(Theme.dp(240), fitWidth)
+                current: Prefs.barPosition
+                options: [{
+                    "key": "top",
+                    "label": "Top"
+                }, {
+                    "key": "bottom",
+                    "label": "Bottom"
+                }]
+                onChosen: (key) => {
+                    return Prefs.barPosition = key;
+                }
+            }
+
+        }
+
     }
 
     SettingCard {
@@ -105,7 +99,8 @@ Column {
 
         SettingRow {
             title: "Auto-hide"
-            description: "Always slides the bar off the top of the screen until the pointer reaches the edge. Dynamic only does it while a tiled window is open on the workspace, or a floating one overlaps the bar, so it is back whenever the desktop is clear."
+            resetKey: "barAutoHide"
+            description: "Always slides the bar off the edge of the screen until the pointer reaches it. Dynamic only does it while a tiled window is open on the workspace, or a floating one overlaps the bar, so it is back whenever the desktop is clear."
             stacked: true
 
             M3Segmented {
@@ -145,7 +140,7 @@ Column {
 
         SettingRow {
             title: "Pop-up mode"
-            description: "Modules stop morphing their own pill into a panel. The pill stays put in the bar and the panel appears below it as a pop-up."
+            description: "Modules stop morphing their own pill into a panel. The pill stays put in the bar and the panel appears next to it as a pop-up."
 
             M3Switch {
                 checked: Prefs.barPopupMode
@@ -159,7 +154,7 @@ Column {
         SettingRow {
             title: "Notched pop-ups"
             resetKey: "barPopupNotched"
-            description: "A pop-up grows straight down out of its module, or out of the group the module is joined into, and their corners curve into each other the way a notch meets the top of the screen. Off, it floats below with a gap."
+            description: "A pop-up grows straight out of its module, or out of the group the module is joined into, and their corners curve into each other the way a notch meets the screen edge. Off, it floats away from the bar with a gap."
             enabled: Prefs.barPopupMode
             disabledReason: "Only applies in pop-up mode."
 
@@ -223,9 +218,29 @@ Column {
         }
 
         SettingRow {
-            title: "Distance from top"
+            title: "Content size"
+            resetKey: "barContentScale"
+            description: "Scales what every module shows on the bar — icons, text, workspaces and the space between them — whatever the bar's height. Open panels keep their size."
+            stacked: true
+
+            M3Slider {
+                width: parent.width
+                from: 80
+                to: 140
+                stepSize: 5
+                suffix: "%"
+                value: Math.round(Prefs.barContentScale * 100)
+                onMoved: (v) => {
+                    return Prefs.barContentScale = v / 100;
+                }
+            }
+
+        }
+
+        SettingRow {
+            title: Prefs.barBottom ? "Distance from bottom" : "Distance from top"
             resetKey: "barTopMargin"
-            description: "How far the bar floats below the top edge of the screen."
+            description: "How far the bar floats from the edge of the screen it sits on."
             enabled: !Prefs.barFlush
             disabledReason: "Notches and the full bar sit flush against the screen edge by definition - set Bar style back to Islands above to float the bar."
             stacked: true
@@ -248,7 +263,7 @@ Column {
         SettingRow {
             title: "Side margin"
             resetKey: "barSideMargin"
-            description: "Inset from the left and right screen edges."
+            description: Prefs.barNotch && Prefs.barNotchEdge ? "How far the end modules' contents sit from the screen's sides. The modules themselves still reach the sides." : "Inset from the left and right screen edges."
             stacked: true
 
             M3Slider {
@@ -266,9 +281,26 @@ Column {
         }
 
         SettingRow {
+            title: "Meet the screen sides"
+            resetKey: "barNotchEdge"
+            description: "The modules at either end sit right against the screen's sides and curve down into them, the way the full bar does, and an open panel takes that curve with it. The side margin above keeps their contents off the edge. Off, the side margin leaves a gap."
+            enabled: Prefs.barNotch
+            disabledReason: "Only applies to notches - set Bar style to Notches above."
+
+            M3Switch {
+                enabled: Prefs.barNotch
+                checked: Prefs.barNotchEdge
+                onToggled: (v) => {
+                    return Prefs.barNotchEdge = v;
+                }
+            }
+
+        }
+
+        SettingRow {
             title: "Edge blend"
             resetKey: "barNotchFlare"
-            description: "How far notched corners sweep out: a notched module's upper corners into the top of the screen, and a panel's into the bar it hangs from. Only drawn where there is room for it - modules packed close together keep their square corners rather than leaving a spike of wallpaper between them."
+            description: "How far notched corners sweep out: a notched module's corners into the screen edge, and a panel's into the bar it grows from. Only drawn where there is room for it - modules packed close together keep their square corners rather than leaving a spike of wallpaper between them."
             enabled: page.blendsAnything
             disabledReason: "Nothing on the bar is notched - set Bar style to Notches above, turn on notched pop-ups, or join two modules."
             stacked: true
@@ -277,7 +309,7 @@ Column {
                 width: parent.width
                 enabled: page.blendsAnything
                 from: 0
-                to: 32
+                to: 64
                 stepSize: 1
                 suffix: " px"
                 value: Prefs.barNotchFlare
@@ -376,26 +408,7 @@ Column {
     }
 
     SettingCard {
-        title: "MODULES"
-
-        SettingRow {
-            title: "Arrangement"
-            resetKey: "barLayout"
-            description: "Tap a module to set it up below, or drag it along its group or into another one. Left and right sit against the screen's edges and the centre stays in the middle; a module switched off keeps its place, and an outlined one is on but has nothing to show right now. The link between two neighbours joins them: on the bar they share one island (or one notch), and a panel opens from its own stretch of it."
-            enabled: Prefs.barEnabled
-            disabledReason: "The bar is switched off, so there is nothing to arrange."
-            stacked: true
-
-            BarLayoutEditor {
-                width: parent.width
-                enabled: Prefs.barEnabled
-                selected: page.selectedModule
-                onChosen: (id) => {
-                    return page.selectedModule = id;
-                }
-            }
-
-        }
+        title: "GROUPS"
 
         SettingRow {
             title: "Lines between joined modules"
@@ -435,14 +448,9 @@ Column {
 
     }
 
-    BarModuleCard {
-        id: moduleCard
-
-        moduleId: page.selectedModule
-    }
-
     SettingCard {
         title: "NOTIFICATIONS"
+        visible: !page.inSheet
 
         SettingRow {
             title: "Do not disturb"
@@ -475,16 +483,62 @@ Column {
 
     SettingCard {
         title: "SYSTEM MODULE"
+        visible: !page.inSheet
 
         SettingRow {
-            title: "Keyboard layout"
-            resetKey: "showKbLayout"
-            description: "Shows the active keyboard layout next to the network icon. Click it to switch to the next layout."
+            title: "In the bar"
+            resetKey: "systemBarItems"
+            description: "What the module shows before it is opened. A click on the keyboard layout switches to the next one. At least one stays on."
+            stacked: true
 
-            M3Switch {
-                checked: Prefs.showKbLayout
-                onToggled: (v) => {
-                    return Prefs.showKbLayout = v;
+            M3Chips {
+                id: barItemChips
+
+                // the keyboard layout predates the list and keeps its own pref
+                readonly property var items: String(Prefs.systemBarItems).split(",").filter((k) => {
+                    return k !== "";
+                })
+
+                width: parent.width
+                multi: true
+                selectedKeys: (Prefs.showKbLayout ? ["kb"] : []).concat(barItemChips.items)
+                options: [{
+                    "key": "kb",
+                    "label": "Keyboard layout"
+                }, {
+                    "key": "wifi",
+                    "label": "Network"
+                }, {
+                    "key": "bluetooth",
+                    "label": "Bluetooth"
+                }, {
+                    "key": "volume",
+                    "label": "Volume"
+                }, {
+                    "key": "level",
+                    "label": "Volume level"
+                }, {
+                    "key": "mic",
+                    "label": "Microphone"
+                }, {
+                    "key": "battery",
+                    "label": "Battery"
+                }]
+                onChosen: (key) => {
+                    const on = barItemChips.selectedKeys.indexOf(key) !== -1;
+                    if (on && barItemChips.selectedKeys.length === 1)
+                        return ;
+
+                    if (key === "kb") {
+                        Prefs.showKbLayout = !on;
+                        return ;
+                    }
+                    const list = on ? barItemChips.items.filter((k) => {
+                        return k !== key;
+                    }) : barItemChips.items.concat([key]);
+                    Prefs.systemBarItems = ["wifi", "bluetooth", "volume", "level", "mic", "battery"].filter((k) => {
+                        return list.indexOf(k) !== -1;
+                    }).join(",");
                 }
             }
 
@@ -493,7 +547,7 @@ Column {
         SettingRow {
             title: "Game mode: turn on"
             resetKey: "gameModeOnCmd"
-            description: "Left empty, with the command below, game mode is Lucid's own: animations, blur, shadows, rounded corners and gaps go off, and come back as they were. Or give a shell command of your own for the Game mode tile (under Edit tiles in the control centre); it runs through bash, so pipes and && work."
+            description: "Left empty, with the command below, game mode is Lucid's own: animations, blur, shadows, rounded corners and gaps go off, and come back as they were. Or give a shell command of your own for the Game mode tile (add it from the shelf in the System module's layout); it runs through bash, so pipes and && work."
             stacked: true
 
             M3TextField {

@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import qs
+import qs.lucidicons
 
 Column {
     id: page
@@ -183,7 +184,6 @@ Column {
             title: "Animation speed"
             resetKey: "motionScale"
             description: "Scales every transition in the shell. 1.00x is the shipped speed; drag to 0 for no animation at all."
-            showDivider: false
             stacked: true
 
             M3Slider {
@@ -196,6 +196,47 @@ Column {
                 value: Prefs.motionScale
                 onMoved: (v) => {
                     return Prefs.motionScale = v;
+                }
+            }
+
+        }
+
+        SettingRow {
+            title: "Jelly motion"
+            resetKey: "jellyMotion"
+            enabled: Prefs.motionScale > 0
+            disabledReason: "Animation speed is at 0, so nothing moves."
+            description: "Panels, menus, the dock and the launcher wobble softly as they open and land, and dock icons, buttons and switches squish under the pointer."
+
+            M3Switch {
+                checked: Prefs.jellyMotion
+                enabled: Prefs.motionScale > 0
+                onToggled: (v) => {
+                    return Prefs.jellyMotion = v;
+                }
+            }
+
+        }
+
+        SettingRow {
+            title: "Wobble"
+            resetKey: "jellyAmount"
+            enabled: Prefs.jellyMotion && Prefs.motionScale > 0
+            disabledReason: Prefs.motionScale > 0 ? "Turn on Jelly motion first." : "Animation speed is at 0, so nothing moves."
+            description: "How far things bend, and how long they keep wobbling."
+            showDivider: false
+            stacked: true
+
+            M3Slider {
+                width: parent.width
+                enabled: Prefs.jellyMotion && Prefs.motionScale > 0
+                from: 0.5
+                to: 2
+                stepSize: 0.25
+                stepLabels: ["Subtle", "75%", "As shipped", "125%", "150%", "175%", "Bouncy"]
+                value: Prefs.jellyAmount
+                onMoved: (v) => {
+                    return Prefs.jellyAmount = Math.round(v * 100) / 100;
                 }
             }
 
@@ -258,7 +299,7 @@ Column {
             title: "Icon theme"
             enabled: Prefs.desktopIcons
             disabledReason: "Turn on Show icons first."
-            description: "Folders, files and apps are drawn by your icon theme, " + (Prefs.envIconTheme !== "" ? Prefs.envIconTheme.replace(/_/g, " ") : "the system's") + ", the same set your apps use. Change it on the Environment page."
+            description: Prefs.envLegacyIcons ? "Folders, files and apps are drawn by your icon theme, " + (Prefs.envIconTheme !== "" ? Prefs.envIconTheme.replace(/_/g, " ") : "the system's") + ", the same set your apps use. Change it on the Environment page." : "Folders, files and apps are drawn with Lucid's " + LucidIcons.nameOf(Prefs.envIconSet) + " icons, in your wallpaper's colours. Pick another set on the Environment page, or turn on legacy icons there to use your GTK theme."
 
             M3Button {
                 text: "Environment"
@@ -578,60 +619,46 @@ Column {
     }
 
     SettingCard {
-        title: "SCREENSHOTS"
+        title: "ON-SCREEN DISPLAY"
 
         SettingRow {
-            title: "After a capture"
-            resetKey: "shotPreview"
-            description: Prefs.shotPreview === "preview" ? "A card in the corner shows it, to open, mark up, drag into an app, find in its folder or delete. Recordings get one too." : (Prefs.shotPreview === "notify" ? "A notification says where it went. Screenshots are on the clipboard either way." : "Nothing shows. Screenshots are still copied to the clipboard.")
+            title: "OSD style"
+            resetKey: "osdStyle"
+            description: "Where volume, brightness and lock-key changes show up. An island floats above the bottom edge; a notch rises out of it, its corners sweeping out like the dock's."
 
             M3Segmented {
-                width: Math.max(Theme.dp(300), fitWidth)
-                current: Prefs.shotPreview
+                width: Theme.dp(260)
+                current: Prefs.osdStyle
                 options: [{
-                    "key": "preview",
-                    "label": "Preview"
+                    "key": "island",
+                    "label": "Island"
                 }, {
-                    "key": "notify",
-                    "label": "Notification"
-                }, {
-                    "key": "none",
-                    "label": "Nothing"
+                    "key": "notch",
+                    "label": "Notch"
                 }]
                 onChosen: (key) => {
-                    return Prefs.shotPreview = key;
+                    return Prefs.osdStyle = key;
                 }
             }
 
         }
 
         SettingRow {
-            title: "Preview stays for"
-            resetKey: "shotPreviewSeconds"
-            enabled: Prefs.shotPreview === "preview"
-            description: "Resting the pointer on the card holds it for as long as you like."
-            showDivider: false
-            stacked: true
+            title: "Morph the dock"
+            resetKey: "osdDockMorph"
+            description: Prefs.osdDockMorph ? "With the dock a notch as well, the dock itself turns into the OSD and back. A dock tucked away rises out of the edge as the OSD." :"The OSD rises as a notch of its own, and the dock steps down while it shows."
+            enabled: Prefs.osdNotch && Prefs.dockNotch
+            disabledReason: "Only when the OSD and the dock are both notches - set OSD style to Notch above, and Dock style to Notch on the Dock page."
 
-            M3Slider {
-                width: parent.width
-                enabled: Prefs.shotPreview === "preview"
-                from: 3
-                to: 20
-                stepSize: 1
-                suffix: " s"
-                value: Prefs.shotPreviewSeconds
-                onMoved: (v) => {
-                    return Prefs.shotPreviewSeconds = v;
+            M3Switch {
+                enabled: Prefs.osdNotch && Prefs.dockNotch
+                checked: Prefs.osdDockMorph
+                onToggled: (v) => {
+                    Prefs.osdDockMorph = v;
                 }
             }
 
         }
-
-    }
-
-    SettingCard {
-        title: "ON-SCREEN DISPLAY"
 
         SettingRow {
             title: "Caps Lock"
