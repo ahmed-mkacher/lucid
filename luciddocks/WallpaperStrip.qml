@@ -30,7 +30,7 @@ Item {
     // Settings -> Theme -> Strip: neighbours shown on each side
     readonly property int sides: Prefs.wallpaperStripSides === 3 ? 3 : 2
 
-    property int previewInterval: 300
+    property int previewInterval: 120
     property string pendingPreviewPath: ""
     property bool syncing: false
     property int pendingCenterIndex: -1
@@ -365,8 +365,12 @@ Item {
                     if (slot.isCurrent) {
                         strip.noteOrigin(slot);
                         strip.chosen(slot.path);
-                    } else
+                    } else {
                         view.currentIndex = slot.index;
+                        strip.pendingPreviewPath = slot.path;
+                        previewThrottle.stop();
+                        strip.emitPreview();
+                    }
                 }
             }
 

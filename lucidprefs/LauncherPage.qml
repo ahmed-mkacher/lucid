@@ -208,7 +208,7 @@ Column {
         SettingRow {
             title: "Calculator"
             resetKey: "launcherCalculator"
-            description: "Type a sum and the answer takes a card above the results, set in display type. Return copies it."
+            description: "Type >calc and an expression; the answer takes a card above the results, set in display type. Return copies it."
             showDivider: false
 
             M3Switch {

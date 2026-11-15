@@ -252,6 +252,8 @@ PanelWindow {
     }
     readonly property bool workspaceBusy: dockWindow.windowsOnScreen.inTheWay
     readonly property bool dynamicWanted: Prefs.dockDynamicHide && dockWindow.workspaceBusy
+    // the bar's dynamic hiding piggybacks on this refresh, so it counts here too
+    readonly property bool needDynamicRefresh: Prefs.dockDynamicHide || Prefs.barDynamicHide
 
     // a tiled window always counts; a floating one only where it touches the dock
     function inTheWay(o) {
@@ -519,8 +521,6 @@ PanelWindow {
             if (dockWindow.pickerMode && Date.now() - wallpaperScanner.lastAsk > 400) {
                 dockWindow.syncStripToCurrent(true);
                 wallpaperScanner.scan();
-                dockWindow.wallpaperArmed = false;
-                wallpaperArmTimer.restart();
             }
         } else {
             dockWindow.dropStaleTemps();
@@ -612,7 +612,6 @@ PanelWindow {
     property string appliedWallpaper: ""
     // what the picker asked set-wallpaper.sh for since the desktop last caught up
     property var requestedWallpapers: ({})
-    property bool wallpaperArmed: false
     // a pin on its way to the desktop keeps the dock up, or the drag would lose its source
     readonly property bool dragging: pinnedRow.dragging || pinnedRow.sending || runningRow.dragging
     // an in-dock drag takes the whole window for input; a pin in the air to the desktop must
@@ -658,7 +657,7 @@ PanelWindow {
                 break;
             case "activespecial":
             case "activespecialv2":
-                if (Prefs.dockDynamicHide)
+                if (dockWindow.needDynamicRefresh)
                     monitorRefresh.restart();
 
                 break;
@@ -666,7 +665,7 @@ PanelWindow {
             case "changefloatingmode":
             case "fullscreen":
             case "workspacev2":
-                if (Prefs.dockDynamicHide)
+                if (dockWindow.needDynamicRefresh)
                     toplevelRefresh.restart();
 
                 break;
@@ -678,7 +677,7 @@ PanelWindow {
     Timer {
         interval: 4000
         // floating windows move without an event, so dynamic hiding keeps checking
-        running: dockWindow.visible && (dockWindow.menuOpen || dockWindow.dockRevealed || (Prefs.dockDynamicHide && dockWindow.windowsOnScreen.floating))
+        running: dockWindow.visible && (dockWindow.menuOpen || dockWindow.dockRevealed || (dockWindow.needDynamicRefresh && dockWindow.windowsOnScreen.floating))
         repeat: true
         onTriggered: Hyprland.refreshToplevels()
     }
@@ -765,6 +764,9 @@ PanelWindow {
         if (q.indexOf(">keys") === 0)
             return "keybinds";
 
+        if (q.indexOf(">calc") === 0)
+            return "calc";
+
         if (q.indexOf(">") === 0)
             return "commands";
 
@@ -797,6 +799,9 @@ PanelWindow {
         if (mode === "keybinds")
             return ">keys";
 
+        if (mode === "calc")
+            return ">calc";
+
         if (mode === "commands")
             return ">";
 
@@ -814,6 +819,59 @@ PanelWindow {
 
     function queryFor(raw) {
         return raw.substring(dockWindow.prefixFor(dockWindow.modeFor(raw)).length).trim();
+    }
+
+    // qalc answers land here: the process can't live in the singleton, and a row
+    // can only be built once the answer is in, so the last one per expression is kept
+    property var calcCache: ({})
+    property string calcPending: ""
+
+    function evaluateCalc(expr) {
+        if (calcCache.hasOwnProperty(expr))
+            return calcCache[expr];
+
+        calcProc.running = false;
+        calcProc.command = ["sh", "-c", "printf '%s' \"$1\" | qalc -t", "sh", expr];
+        calcProc.running = true;
+        calcPending = expr;
+        return "";
+    }
+
+    Process {
+        id: calcProc
+
+        stdout: StdioCollector {
+            id: calcOut
+        }
+
+        stderr: StdioCollector {
+            id: calcErr
+        }
+
+        onExited: (code) => {
+            var out = "";
+            if (code === 127) {
+                out = "qalc not installed — pacman -S libqalculate";
+            } else {
+                out = calcOut.text.trim();
+                if (out === "")
+                    out = calcErr.text.trim().split("\n")[0];
+
+                if (out === "")
+                    out = "error";
+
+            }
+            // qalc colorizes; the escape codes are noise in a row
+            out = out.replace(/\x1b\[[0-9;]*m/g, "").trim();
+            // the cache is this session's only, so it just starts over when it grows
+            if (Object.keys(dockWindow.calcCache).length > 50)
+                dockWindow.calcCache = ({});
+
+            dockWindow.calcCache[calcPending] = out;
+            dockWindow.calcPending = "";
+            // the cache hit above keeps this from spawning again
+            dockWindow.rebuildResults();
+        }
     }
 
     readonly property string mode: dockWindow.modeFor(dockWindow.rawQuery)
@@ -840,10 +898,6 @@ PanelWindow {
             // other tab (Pictures while a video plays) it starts at the first
             dockWindow.syncStripToCurrent(true);
             wallpaperScanner.scan();
-            dockWindow.wallpaperArmed = false;
-            wallpaperArmTimer.restart();
-        } else {
-            dockWindow.wallpaperArmed = false;
         }
         if (dockWindow.mode === "clipboard")
             Clip.refresh();
@@ -880,6 +934,11 @@ PanelWindow {
         "name": "On-Screen Keyboard",
         "desc": "Type with the pointer when there is no keyboard",
         "glyph": DockIcons.keyboard
+    }, {
+        "id": "calc",
+        "name": "Calculator",
+        "desc": "Evaluate math, solve equations, convert units",
+        "glyph": DockIcons.equals
     }, {
         "id": "emoji",
         "name": "Emoji",
@@ -1623,13 +1682,6 @@ PanelWindow {
         var rows = [];
         var q = dockWindow.queryFor(raw).toLowerCase();
         if (mode === "apps") {
-            var calc = Prefs.launcherCalculator ? DockCalc.evaluate(dockWindow.queryFor(raw)) : "";
-            if (calc !== "")
-                rows.push(dockWindow.makeRow("calc", "calc", calc, dockWindow.queryFor(raw), {
-                    "glyph": DockIcons.equals,
-                    "payload": calc
-                }));
-
             var scored = dockWindow.appRows(q);
             if (q === "") {
                 var rest = scored.slice().sort(function(a, b) {
@@ -1658,7 +1710,7 @@ PanelWindow {
                     rows.push(dockWindow.headerRow("Settings"));
                     rows = rows.concat(pages);
                 }
-                if (Prefs.launcherWebRow && calc === "") {
+                if (Prefs.launcherWebRow) {
                     rows.push(dockWindow.headerRow("Web"));
                     rows.push(dockWindow.webRow(dockWindow.queryFor(raw), addressUp));
                 }
@@ -1716,6 +1768,23 @@ PanelWindow {
                         "payload": group[gi].id
                     }));
                 }
+            }
+        } else if (mode === "calc") {
+            var expr = dockWindow.queryFor(raw);
+            var ans = "";
+            if (Prefs.launcherCalculator && expr !== "")
+                ans = dockWindow.evaluateCalc(expr);
+
+            if (ans !== "") {
+                rows.push(dockWindow.makeRow("calc", "calc", ans, expr, {
+                    "glyph": DockIcons.equals,
+                    "payload": ans
+                }));
+            } else if (expr === "") {
+                rows.push(dockWindow.headerRow("Calculator"));
+                rows.push(dockWindow.makeRow("command", "calc-hint", "Type an expression", "e.g. 5x + 3 = 0, 100 km/h to m/s, sqrt(2)^10", {
+                    "selectable": false
+                }));
             }
         } else if (mode === "web") {
             var wq = dockWindow.queryFor(raw);
@@ -1926,11 +1995,17 @@ PanelWindow {
 
     function runCommand(id) {
         if (id === "wallpaper") {
-            dockWindow.setSearchText(">wallpaper");
+            // the picker opens on the tab of what is playing; setSearchText's own
+            // switch only sees the bare prefix, and every write here ends in a space
+            if (Prefs.liveWallpapers && LiveWall.isVideo(dockWindow.appliedWallpaper))
+                dockWindow.setSearchText(">live ");
+            else
+                dockWindow.setSearchText(">wallpaper ");
+
         } else if (id === "theme") {
-            dockWindow.setSearchText(">theme");
+            dockWindow.setSearchText(">theme ");
         } else if (id === "clipboard") {
-            dockWindow.setSearchText(">clip");
+            dockWindow.setSearchText(">clip ");
         } else if (id === "shuffle") {
             wallpaperShuffle.pick();
             dockWindow.menuOpen = false;
@@ -1944,11 +2019,13 @@ PanelWindow {
             dockWindow.menuOpen = false;
             Edit.enter("");
         } else if (id === "emoji") {
-            dockWindow.setSearchText(":");
+            dockWindow.setSearchText(": ");
         } else if (id === "run") {
-            dockWindow.setSearchText("$");
+            dockWindow.setSearchText("$ ");
         } else if (id === "web") {
-            dockWindow.setSearchText("?");
+            dockWindow.setSearchText("? ");
+        } else if (id === "calc") {
+            dockWindow.setSearchText(">calc ");
         }
     }
 
@@ -1975,7 +2052,7 @@ PanelWindow {
     }
 
     function requestWallpaper(path) {
-        if (!dockWindow.wallpaperArmed || path === "" || path === dockWindow.appliedWallpaper)
+        if (path === "" || path === dockWindow.appliedWallpaper)
             return;
 
         dockWindow.pendingWallpaper = path;
@@ -2002,8 +2079,8 @@ PanelWindow {
     // origin: where the picked card sits, as fractions of the window (or nothing);
     // with Settings -> Theme -> Origin on "chosen card" the transition grows from there.
     // WALL_POS counts y from the bottom, set-wallpaper.sh ignores it for other types
-    function applyWallpaper(path, origin) {
-        if (path === "")
+    function applyWallpaper(path, origin, force) {
+        if (path === "" || (!force && path === dockWindow.appliedWallpaper))
             return;
 
         dockWindow.appliedWallpaper = path;
@@ -2566,7 +2643,7 @@ PanelWindow {
         }
 
         function command(): void {
-            dockWindow.setSearchText(">");
+            dockWindow.setSearchText("> ");
             dockWindow.aimLauncher();
             dockWindow.menuOpen = true;
         }
@@ -2956,15 +3033,8 @@ PanelWindow {
     Timer {
         id: wallpaperDebounce
 
-        interval: 250
+        interval: 80
         onTriggered: dockWindow.applyWallpaper(dockWindow.pendingWallpaper, dockWindow.pendingOrigin)
-    }
-
-    Timer {
-        id: wallpaperArmTimer
-
-        interval: 400
-        onTriggered: dockWindow.wallpaperArmed = true
     }
 
     Process {
@@ -3019,7 +3089,7 @@ PanelWindow {
                 } else {
                     Quickshell.execDetached(["sh", "-c", "echo " + id + " > " + home + "/.cache/current_theme && " + home + "/.config/lucid/apply-theme.sh " + id]);
                 }
-                dockWindow.applyWallpaper(wallpaper);
+                dockWindow.applyWallpaper(wallpaper, undefined, true);
             }
         }
 
@@ -3111,7 +3181,7 @@ PanelWindow {
                 changed = wallpaperScanner.fill(liveModel, videos) || changed;
                 // a picture without its thumbnail shows the original, a video shows
                 // nothing: look again while the thumbnails are being cut
-                if (videos.some((v) => {
+                if (pictures.concat(videos).some((v) => {
                     return v.thumb === "";
                 }) && thumbRetry.tries < 10) {
                     thumbRetry.tries++;

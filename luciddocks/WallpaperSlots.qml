@@ -28,7 +28,7 @@ Item {
     // the Live tab: the same picker over the videos
     property bool live: false
     property real stableHeight: height
-    property int previewInterval: 300
+    property int previewInterval: 120
     property string pendingPreviewPath: ""
     property bool syncing: false
     property real originX: -1
@@ -269,8 +269,19 @@ Item {
                         anchors.centerIn: parent
                         width: Math.max(parent.width, parent.height * 1.6)
                         height: parent.height
-                        // a video shows the thumbnail cut from its first frame
-                        source: slot.path === "" ? "" : !/\.(mp4|webm|mkv|mov|m4v)$/i.test(slot.path) ? "file://" + slot.path : slot.thumb !== "" ? "file://" + slot.thumb : ""
+                        // the thumbnail (a video's first frame too), the file itself only when there is none
+                        source: {
+                            if (slot.path === "")
+                                return "";
+
+                            if (slot.thumb !== "")
+                                return "file://" + slot.thumb;
+
+                            if (/\.(mp4|webm|mkv|mov|m4v)$/i.test(slot.path))
+                                return "";
+
+                            return "file://" + slot.path;
+                        }
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         cache: true
@@ -370,6 +381,9 @@ Item {
                             strip.chosen(slot.path);
                         } else {
                             strip.currentIndex = slot.index;
+                            strip.pendingPreviewPath = slot.path;
+                            previewThrottle.stop();
+                            strip.emitPreview();
                         }
                     }
                 }
