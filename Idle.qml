@@ -165,7 +165,7 @@ Singleton {
         out += "}\n";
         if (Prefs.idleDim && root.hasBacklight) {
             out += "\n";
-            out += root.listener(Prefs.idleDimAfter, root.guarded("brightnessctl -s set " + Prefs.idleDimLevel + "%", false), "brightnessctl -r");
+            out += root.listener(Prefs.idleDimAfter, root.guarded("brightnessctl -d " + root.backlight + " -s set " + Prefs.idleDimLevel + "%", false), "brightnessctl -d " + root.backlight + " -r");
             if (Prefs.idleDimKeyboard && root.hasKbdBacklight)
                 out += root.listener(Prefs.idleDimAfter, root.guarded("brightnessctl -sd " + root.kbdBacklight + " set 0", false), "brightnessctl -rd " + root.kbdBacklight);
 

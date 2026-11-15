@@ -23,13 +23,15 @@ PanelWindow {
     readonly property int volumePercent: (sink && sink.audio) ? Math.round(sink.audio.volume * 100) : 0
     readonly property bool volMuted: (sink && sink.audio) ? sink.audio.muted : false
     readonly property bool micMuted: (source && source.audio) ? source.audio.muted : false
-    property string backlightDevice: ""
-    property int maxBrightness: 0
-    readonly property int brightnessPercent: osdWindow.maxBrightness > 0 ? Math.round((parseInt(brightnessFile.text()) / osdWindow.maxBrightness) * 100) : 0
+    // the display the card is on, which is the one its slider moves
+    readonly property string screenName: {
+        const s = osdWindow.aimedScreen || osdWindow.screen;
+        return s ? s.name : "";
+    }
+    readonly property int brightnessPercent: Brightness.percentOf(osdWindow.screenName)
     property bool capsLock: false
     property bool numLock: false
     property bool kbInitialized: false
-    property int pendingBrightness: -1
     // the keyboard backlight is an led, not a backlight device, and steps
     // through a few whole levels
     property string kbdDevice: ""
@@ -233,8 +235,7 @@ PanelWindow {
     }
 
     function setBrightness(percent) {
-        osdWindow.pendingBrightness = Math.max(0, Math.min(100, Math.round(percent)));
-        brightnessDebounce.restart();
+        Brightness.setLevel(osdWindow.screenName, percent);
     }
 
     function applyLevel(v) {
@@ -266,9 +267,11 @@ PanelWindow {
 
     function showBrightness() {
         osdWindow.oscType = "brightness";
-        osdWindow.levelValue = osdWindow.brightnessPercent;
         osdWindow.levelMuted = false;
+        // the aim lands in trigger, and the level belongs to the display it
+        // just picked
         osdWindow.trigger();
+        osdWindow.levelValue = osdWindow.brightnessPercent;
     }
 
     function showKbdBacklight() {
@@ -322,13 +325,7 @@ PanelWindow {
     // clear of it, so only the gap is added, less the room around the card
     margins.bottom: osdWindow.notch ? (osdWindow.barBelow ? Prefs.effectiveBarTopMargin + Theme.dp(Prefs.barHeight) : 0) : (osdWindow.barBelow ? Theme.dp(Prefs.barPopupGap) - Math.round((osdWindow.implicitHeight - card.height) / 2) : Theme.dp(96))
     Component.onCompleted: {
-        findDeviceProc.running = true;
         findKbdProc.running = true;
-    }
-    onBacklightDeviceChanged: {
-        if (backlightDevice !== "")
-            readMaxProc.running = true;
-
     }
     onKbdDeviceChanged: {
         if (kbdDevice === "")
@@ -380,7 +377,14 @@ PanelWindow {
     }
     // idle dimming moves the backlight too: nothing ticks while you are away,
     // or as it comes back up when you return
+    // the first level a display reports is only seeding the card: a ddc/ci read
+    // comes back after the shell is up, and would pop the osd on its own
+    property string brightSeen: ""
     onBrightnessPercentChanged: {
+        if (osdWindow.brightSeen !== osdWindow.screenName) {
+            osdWindow.brightSeen = osdWindow.screenName;
+            return ;
+        }
         if (!osdWindow.ready)
             return ;
 
@@ -479,53 +483,6 @@ PanelWindow {
 
         target: osdWindow.dockWindow
         ignoreUnknownSignals: true
-    }
-
-    Process {
-        id: findDeviceProc
-
-        command: ["bash", "-c", "ls /sys/class/backlight | head -1"]
-
-        stdout: StdioCollector {
-            onStreamFinished: osdWindow.backlightDevice = this.text.trim().replace(/[@/*=|]$/, "")
-        }
-
-    }
-
-    Timer {
-        id: brightnessDebounce
-
-        interval: 60
-        onTriggered: {
-            if (osdWindow.pendingBrightness >= 0)
-                setBrightnessProc.running = true;
-
-        }
-    }
-
-    Process {
-        id: setBrightnessProc
-
-        command: osdWindow.pendingBrightness >= 0 ? ["brightnessctl", "set", osdWindow.pendingBrightness + "%"] : []
-    }
-
-    Process {
-        id: readMaxProc
-
-        command: osdWindow.backlightDevice ? ["cat", "/sys/class/backlight/" + osdWindow.backlightDevice + "/max_brightness"] : []
-
-        stdout: StdioCollector {
-            onStreamFinished: osdWindow.maxBrightness = parseInt(this.text.trim())
-        }
-
-    }
-
-    FileView {
-        id: brightnessFile
-
-        path: osdWindow.backlightDevice ? "/sys/class/backlight/" + osdWindow.backlightDevice + "/brightness" : ""
-        watchChanges: true
-        onFileChanged: reload()
     }
 
     // vendor-prefixed: dell::kbd_backlight, tpacpi::kbd_backlight, asus::kbd_backlight

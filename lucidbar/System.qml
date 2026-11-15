@@ -134,15 +134,8 @@ BarPill {
         return mainColumn.implicitHeight + root.viewChrome;
     }
 
-    property string backlightDevice: ""
-    property int maxBrightness: 0
-    readonly property int brightnessPercent: {
-        if (root.maxBrightness <= 0)
-            return 0;
-
-        const raw = parseInt(brightnessFile.text());
-        return isNaN(raw) ? 0 : Math.round((raw / root.maxBrightness) * 100);
-    }
+    // the slider moves this bar's own display, whichever panel that is
+    readonly property int brightnessPercent: Brightness.percentOf(root.screenName)
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property var source: Pipewire.defaultAudioSource
     readonly property bool micMuted: (source && source.audio) ? source.audio.muted : true
@@ -220,7 +213,6 @@ BarPill {
 
     }
 
-    property int pendingBrightness: -1
     property var _lsblkDisks: []
     property var diskList: []
     readonly property var extraDiskPartitions: ["nvme0n1p3", "nvme0n1p4"]
@@ -259,8 +251,7 @@ BarPill {
     }
 
     function setBrightness(percent) {
-        root.pendingBrightness = Math.max(0, Math.min(100, Math.round(percent)));
-        brightnessDebounce.restart();
+        Brightness.setLevel(root.screenName, percent);
     }
 
     // hover tooltips over the compact strip
@@ -588,14 +579,8 @@ BarPill {
     surfaceLayered: true
 
     Component.onCompleted: {
-        findDeviceProc.running = true;
         root.refreshGameMode();
         root.refreshOwnTiles();
-    }
-    onBacklightDeviceChanged: {
-        if (backlightDevice !== "")
-            readMaxProc.running = true;
-
     }
     // the glyph the pointer is on decides where the panel opens
     onCompactClicked: {
@@ -643,48 +628,6 @@ BarPill {
             memProc.running = true;
             hostProc.running = true;
         }
-    }
-
-    Timer {
-        id: brightnessDebounce
-
-        interval: 60
-        onTriggered: {
-            if (root.pendingBrightness >= 0)
-                setBrightnessProc.running = true;
-
-        }
-    }
-
-    Process {
-        id: findDeviceProc
-
-        command: ["bash", "-c", "ls /sys/class/backlight | head -1"]
-
-        stdout: StdioCollector {
-            onStreamFinished: root.backlightDevice = this.text.trim().replace(/[@/*=|]$/, "")
-        }
-
-    }
-
-    Process {
-        id: readMaxProc
-
-        command: root.backlightDevice ? ["cat", "/sys/class/backlight/" + root.backlightDevice + "/max_brightness"] : []
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const v = parseInt(this.text.trim());
-                root.maxBrightness = isNaN(v) ? 0 : v;
-            }
-        }
-
-    }
-
-    Process {
-        id: setBrightnessProc
-
-        command: root.pendingBrightness >= 0 ? ["brightnessctl", "set", root.pendingBrightness + "%"] : []
     }
 
     Process {
@@ -1098,14 +1041,6 @@ BarPill {
         objects: root.view === "output" ? root.outputNodes : []
     }
 
-    FileView {
-        id: brightnessFile
-
-        path: root.backlightDevice ? "/sys/class/backlight/" + root.backlightDevice + "/brightness" : ""
-        watchChanges: true
-        onFileChanged: reload()
-    }
-
     property date nowDate: Loc.now()
 
     Timer {
@@ -1375,7 +1310,7 @@ BarPill {
     readonly property var blockKeys: Prefs.systemBlockKeys
     // only the sliders with something to move here
     readonly property var sliderKeys: Prefs.systemSliderKeys.filter((k) => {
-        return (k !== "brightness" || root.maxBrightness > 0) && (k !== "mic" || !!(root.source && root.source.audio));
+        return (k !== "brightness" || Brightness.available(root.screenName)) && (k !== "mic" || !!(root.source && root.source.audio));
     })
     readonly property bool mediaUp: !!(root.mprisMod && root.mprisMod.player)
 
