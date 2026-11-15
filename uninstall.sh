@@ -56,6 +56,21 @@ if [[ -d "$SHELL_DIR" ]]; then
         rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/lucid.lumen.desktop"
         rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/lucid.lens.desktop"
         rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/lucid.clock.desktop"
+        command -v update-desktop-database >/dev/null 2>&1 \
+            && update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" 2>/dev/null || true
+        # the entry just removed may have been the folder handler; hand it back
+        if command -v xdg-mime >/dev/null 2>&1 \
+            && [[ "$(xdg-mime query default inode/directory 2>/dev/null || true)" == lucid.lumen.desktop ]]; then
+            for fb in org.gnome.Nautilus.desktop org.kde.dolphin.desktop thunar.desktop pcmanfm.desktop; do
+                if [[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$fb" || -f "/usr/share/applications/$fb" ]]; then
+                    xdg-mime default "$fb" inode/directory
+                    break
+                fi
+            done
+            if [[ "$(xdg-mime query default inode/directory 2>/dev/null || true)" == lucid.lumen.desktop ]]; then
+                sed -i '/^inode\/directory=/d' "${XDG_CONFIG_HOME:-$HOME/.config}/mimeapps.list" 2>/dev/null || true
+            fi
+        fi
         # the settings window's entry, which hands the name back to quickshell's own
         ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/org.quickshell.desktop"
         if grep -qs '^Name=Lucid Settings$' "$ENTRY"; then

@@ -42,7 +42,7 @@ Singleton {
         { "id": "firefox", "name": "Firefox", "ids": ["firefox", "org.mozilla.firefox"], "class": ["firefox"] },
         { "id": "chromium", "name": "Chromium", "ids": ["chromium", "org.chromium.Chromium"], "class": ["chromium"] },
         { "id": "nautilus", "name": "Files", "ids": ["org.gnome.Nautilus"], "class": ["org.gnome.nautilus", "nautilus"] },
-        { "id": "thunar", "name": "Thunar", "ids": ["thunar"], "class": ["thunar"] },
+        { "id": "lumen", "name": "Lumen", "ids": ["lucid.lumen"], "class": ["lucid.lumen", "lumen"] },
         { "id": "dolphin", "name": "Dolphin", "ids": ["org.kde.dolphin"], "class": ["org.kde.dolphin", "dolphin"] },
         { "id": "discord", "name": "Discord", "ids": ["discord", "com.discordapp.Discord"], "class": ["discord"] },
         { "id": "vesktop", "name": "Vesktop", "ids": ["vesktop", "dev.vencord.Vesktop"], "class": ["vesktop"] },

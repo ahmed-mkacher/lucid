@@ -1316,7 +1316,7 @@ def apps_for(uri, o):
 
 
 # the dock's own order for the files slot, see detect_pinned in install.sh
-FILE_MANAGERS = ["lucid.lumen", "org.gnome.Nautilus", "nautilus", "org.kde.dolphin", "dolphin", "thunar",
+FILE_MANAGERS = ["lucid.lumen", "org.gnome.Nautilus", "nautilus", "org.kde.dolphin", "dolphin",
                  "nemo", "pcmanfm-qt", "pcmanfm", "caja"]
 
 
