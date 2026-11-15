@@ -55,6 +55,24 @@ step() { printf '\n%s==>%s %s%s\n' "$grn" "$r" "$b" "$*$r"; }
 warn() { printf '%s warning:%s %s\n' "$ylw" "$r" "$*" >&2; }
 die()  { printf '%s error:%s %s\n' "$red" "$r" "$*" >&2; exit 1; }
 
+# a package already covered by an equivalent one the user chose themselves.
+# without this a re-run keeps trying to install Lucid's pick over theirs
+declare -A PKG_ALTS=(
+    [ttf-jetbrains-mono-nerd]="nerd-fonts ttf-jetbrains-mono"
+    [xdg-desktop-portal-gtk]="xdg-desktop-portal-gnome xdg-desktop-portal-kde"
+    [kimageformats]="qt6-avif-image-plugin"
+)
+
+# true when the package, or anything standing in for it, is installed
+have_pkg() {
+    pacman -Qq "$1" &>/dev/null && return 0
+    local alt
+    for alt in ${PKG_ALTS[$1]:-}; do
+        pacman -Qq "$alt" &>/dev/null && return 0
+    done
+    return 1
+}
+
 # the optional apps, and what each one opens. every row is
 # section|binding id|label|package|command, and the binding id is the key in
 # keybinds.json the picker's default rewrites. files is not here: SUPER+E opens
@@ -88,11 +106,23 @@ LOOK_ROWS=(
     "Look|look|kitty|kitty|config, matugen include, glass include, shell fish"
 )
 # the same two lists, for anything that cannot draw in a terminal: the installer
-# window reads this to build its own pickers, so there is one list, not two
+# window reads this to build its own pickers, so there is one list, not two.
+# a seventh field says whether it is already there (1) or not (0): the package
+# for an app, the command for a look item
 list_catalog() {
-    local rec
-    for rec in "${APP_ROWS[@]}";  do printf 'app|%s\n'  "$rec"; done
-    for rec in "${LOOK_ROWS[@]}"; do printf 'look|%s\n' "$rec"; done
+    local rec pkg key inst
+    for rec in "${APP_ROWS[@]}"; do
+        IFS='|' read -r _ _ _ pkg _ <<< "$rec"
+        inst=0
+        if have_pkg "$pkg"; then inst=1; fi
+        printf 'app|%s|%s\n' "$rec" "$inst"
+    done
+    for rec in "${LOOK_ROWS[@]}"; do
+        IFS='|' read -r _ _ _ key _ <<< "$rec"
+        inst=0
+        if command -v "$key" &>/dev/null; then inst=1; fi
+        printf 'look|%s|%s\n' "$rec" "$inst"
+    done
 }
 
 usage() {
@@ -307,13 +337,6 @@ PKG_FEATURES=(
 PKG_HYPR=(
     playerctl starship fish ttf-jetbrains-mono-nerd
 )
-# a package already covered by an equivalent one the user chose themselves.
-# without this a re-run keeps trying to install Lucid's pick over theirs
-declare -A PKG_ALTS=(
-    [ttf-jetbrains-mono-nerd]="nerd-fonts ttf-jetbrains-mono"
-    [xdg-desktop-portal-gtk]="xdg-desktop-portal-gnome xdg-desktop-portal-kde"
-    [kimageformats]="qt6-avif-image-plugin"
-)
 # why each package is wanted, in plain words - this list is read by people who
 # have never seen Lucid before, so say what stops working without it
 declare -A PKG_WHY=(
@@ -390,16 +413,6 @@ why_lines() {
     for p in "$@"; do
         printf '    %-26s %s\n' "$p" "${PKG_WHY[$p]:-picked from the app list}"
     done
-}
-
-# true when the package, or anything standing in for it, is installed
-have_pkg() {
-    pacman -Qq "$1" &>/dev/null && return 0
-    local alt
-    for alt in ${PKG_ALTS[$1]:-}; do
-        pacman -Qq "$alt" &>/dev/null && return 0
-    done
-    return 1
 }
 
 # inline checkbox picker for the optional apps. installed apps start ticked; a
@@ -984,6 +997,28 @@ seed_pinned() {
         cp "$SRC/defaults/pinned.json" "$dest"
         say "  seeded luciddocks/pinned.json (defaults)"
     fi
+    # SUPER+E opened thunar before lumen; a pin still on thunar is the old
+    # default rather than a choice, so it becomes lumen
+    if grep -qE '"appId"[[:space:]]*:[[:space:]]*"thunar"' "$dest" 2>/dev/null; then
+        if python3 - "$dest" <<'PY'
+import json, sys
+path = sys.argv[1]
+lumen = {"appId": "lucid.lumen", "appKey": "lucid.lumen",
+         "command": '"$HOME/.config/quickshell/lucidlumen/lumen"',
+         "iconName": "system-file-manager", "name": "Lumen"}
+data = json.load(open(path, encoding="utf-8"))
+apps = data.get("pinnedApps", []) if isinstance(data, dict) else data
+hits = [i for i, a in enumerate(apps) if isinstance(a, dict) and a.get("appId") == "thunar"]
+if not hits:
+    sys.exit(1)
+for i in hits:
+    apps[i] = lumen
+open(path, "w", encoding="utf-8").write(json.dumps(data, indent=4) + "\n")
+PY
+        then
+            say "  the thunar dock pin is lumen now"
+        fi
+    fi
 }
 
 seed prefs.json            lucidprefs/prefs.json
@@ -1305,10 +1340,10 @@ if [[ $WITH_HYPR -eq 1 ]]; then
         mkdir -p "$LUCID_DIR"
         if [[ -s "$LUCID_DIR/keybinds.json" ]]; then
             say "  ${dim}keeping existing $LUCID_DIR/keybinds.json${r}"
-            # SUPER+E ran nautilus before lumen. still set to that it is the old
-            # default rather than a choice, so it opens lumen now; a file manager
-            # you picked yourself stays
-            if grep -qE '"cmd"[[:space:]]*:[[:space:]]*"nautilus( --new-window)?"' "$LUCID_DIR/keybinds.json"; then
+            # SUPER+E ran nautilus (and, before that, thunar) before lumen. still
+            # set to one of those it is the old default rather than a choice, so
+            # it opens lumen now; a file manager you picked yourself stays
+            if grep -qE '"cmd"[[:space:]]*:[[:space:]]*"(nautilus( --new-window)?|thunar)"' "$LUCID_DIR/keybinds.json"; then
                 # the file is one bind a line, as Settings writes it, so only that
                 # line changes and the rest of the file stays exactly as it was
                 if python3 - "$LUCID_DIR/keybinds.json" <<'PY'
@@ -1316,7 +1351,7 @@ import json, re, sys
 path = sys.argv[1]
 lumen = "$HOME/.config/quickshell/lucidlumen/lumen"
 lines = open(path, encoding="utf-8").read().split("\n")
-cmd = re.compile(r'("cmd"\s*:\s*)"nautilus( --new-window)?"')
+cmd = re.compile(r'("cmd"\s*:\s*)"(nautilus( --new-window)?|thunar)"')
 hits = [i for i, l in enumerate(lines) if re.search(r'"id"\s*:\s*"files"', l) and cmd.search(l)]
 if len(hits) != 1:
     sys.exit(1)
@@ -1329,9 +1364,9 @@ if not any(isinstance(b, dict) and b.get("id") == "files" and b.get("cmd") == lu
 open(path, "w", encoding="utf-8").write(text)
 PY
                 then
-                    say "  SUPER+E opens lumen now (it opened nautilus)"
+                    say "  SUPER+E opens lumen now (it opened nautilus or thunar)"
                 else
-                    say "  ${dim}SUPER+E still opens nautilus; Settings > Keybinds can point it at lumen${r}"
+                    say "  ${dim}SUPER+E still opens nautilus or thunar; Settings > Keybinds can point it at lumen${r}"
                 fi
             fi
             # SUPER+V only toggled floating before it gave a window a size. still
@@ -1526,32 +1561,18 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         rm -f "$MATUGEN_CFG.lucid-tmp"
     fi
 
-    # firefox and zen keep their chrome css inside a generated profile dir, so
-    # the path has to be discovered rather than assumed. zen's comes from its
-    # installs.ini: an empty *.Default* folder it never opens often sorts first
+    # firefox keeps its chrome css inside a generated profile dir, so the path
+    # has to be discovered rather than assumed
     FF_PROFILE=$(find "$HOME/.mozilla/firefox" -maxdepth 1 -type d -name '*.default-release' 2>/dev/null | head -1 || true)
-    ZEN_PROFILE=$("$LUCID_DIR/setup-zen.sh" profile 2>/dev/null || true)
-    # a zen that has never run has no profile, and on a fresh install that is
-    # every one: nothing here would add its colours and nothing would later. one
-    # start with no window makes the profile its first launch would have
-    if [[ -z "$ZEN_PROFILE" ]] && "$LUCID_DIR/setup-zen.sh" first-run 2>/dev/null; then
-        ZEN_PROFILE=$("$LUCID_DIR/setup-zen.sh" profile 2>/dev/null || true)
-        say "  zen -> made its profile, so it opens in your colours"
-    fi
 
     # zen's colours used to be rendered straight into userChrome.css, which
-    # replaced anything the user kept there, and sometimes into the wrong
-    # profile. Lucid's block now writes lucid-zen.css in the profile zen
-    # starts with, and userChrome.css imports it (setup-zen.sh)
+    # replaced anything the user kept there. a block an older install added is
+    # pointed at lucid-zen.css instead; Settings wires zen from now on
     if grep -q '^\[templates\.zen\]' "$MATUGEN_CFG"; then
-        LUCID_ZEN_OUT="${ZEN_PROFILE:+$ZEN_PROFILE/chrome/lucid-zen.css}" awk '
+        awk '
             function flush() {
-                if (inblk && lucid) {
-                    if (ENVIRON["LUCID_ZEN_OUT"] != "")
-                        sub(/\noutput_path *= *[^\n]*/, "\noutput_path = \047" ENVIRON["LUCID_ZEN_OUT"] "\047", blk)
-                    else
-                        sub(/\/chrome\/userChrome\.css/, "/chrome/lucid-zen.css", blk)
-                }
+                if (inblk && lucid)
+                    sub(/\/chrome\/userChrome\.css/, "/chrome/lucid-zen.css", blk)
                 printf "%s", blk; blk = ""; inblk = 0; lucid = 0
             }
             /^\[/ { flush(); if ($0 ~ /^\[templates\.zen\]/) inblk = 1 }
@@ -1618,21 +1639,6 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         add_template firefox-website-colors "$TPL/firefox-colors.css" "$FF_PROFILE/chrome/colors.css"
     else
         MG_SKIPPED+=(firefox-website-colors)
-    fi
-    if [[ -n "$ZEN_PROFILE" ]]; then
-        add_template zen "$TPL/zen-userchrome.css" "$ZEN_PROFILE/chrome/lucid-zen.css"
-        add_template zen-sites "$TPL/zen-sites.css" "$ZEN_PROFILE/chrome/lucid-sites.css"
-        "$LUCID_DIR/setup-zen.sh" install || warn "could not point zen's userChrome.css at Lucid's colours"
-        # colours that change while zen runs need fx-autoconfig's loader in
-        # zen's own folder. it runs whatever lands in the profile's chrome/JS
-        # with the browser's rights, so it is asked for
-        "$LUCID_DIR/setup-zen.sh" program --check && ZEN_LOADER=0 || ZEN_LOADER=$?
-        if (( ZEN_LOADER == 1 )) \
-            && ask "  Let Zen change colours while it runs? (puts fx-autoconfig's loader in Zen's folder, needs sudo)"; then
-            "$LUCID_DIR/setup-zen.sh" program || warn "could not add zen's loader; its colours change when it restarts"
-        fi
-    else
-        MG_SKIPPED+=(zen)
     fi
 
     (( ${#MG_ADDED[@]} ))   && say "  matugen added:   ${MG_ADDED[*]}"                                || true

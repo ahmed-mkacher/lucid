@@ -108,10 +108,18 @@ ShellRoot {
                 "id": f[2],
                 "label": f[3],
                 "value": f[4],
-                "extra": f[5]
+                "extra": f[5],
+                "installed": f[6] === "1"
             });
         });
         root.catalog = out;
+        // an app that is already there starts ticked and locked, as in the
+        // terminal picker, so it is counted and passed along in --apps
+        root.appSel = out.filter((r) => {
+            return r.kind === "app" && r.installed;
+        }).map((r) => {
+            return r.value;
+        });
     }
 
     // the open page's rows, with a heading wherever the section changes
@@ -143,6 +151,9 @@ ShellRoot {
     }
 
     function pick(r) {
+        if (root.pickLocked(r))
+            return;
+
         var list = root.appSel;
         if (r.kind !== "app")
             list = root.lookSel;
@@ -154,6 +165,26 @@ ShellRoot {
             root.appSel = next;
         else
             root.lookSel = next;
+    }
+
+    // a row that cannot be ticked: an app already installed, or a look item
+    // whose tool is not there, so it can neither be ticked nor sent --look
+    function pickLocked(r) {
+        if (r.kind === "app")
+            return r.installed;
+
+        return !r.installed;
+    }
+
+    // the line under a row: the command an app opens, what a look item touches,
+    // or the package to install before a missing look tool can be picked
+    function rowSub(r) {
+        if (r.kind === "app")
+            return r.value;
+        if (!r.installed)
+            return "install " + r.value + " first";
+
+        return r.extra;
     }
 
     // a switch by its flag, for the two whose picks ride along with it
@@ -628,7 +659,7 @@ ShellRoot {
                                     id: pickArea
 
                                     anchors.fill: parent
-                                    enabled: !pickRow.head
+                                    enabled: !pickRow.head && !root.pickLocked(pickRow.modelData)
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.pick(pickRow.modelData)
@@ -648,27 +679,42 @@ ShellRoot {
                                 }
 
                                 Column {
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: Theme.dp(14)
-                                    anchors.right: pickSwitch.left
-                                    anchors.rightMargin: Theme.dp(10)
+                                    anchors.left: pickCheck.right
+                                    anchors.leftMargin: Theme.dp(10)
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.dp(14)
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: !pickRow.head
                                     spacing: Theme.dp(1)
 
-                                    Text {
+                                    Row {
                                         width: parent.width
-                                        text: pickRow.modelData.label
-                                        color: Theme.text
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fontBodyLg
-                                        font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
-                                        elide: Text.ElideRight
+                                        spacing: Theme.dp(8)
+
+                                        Text {
+                                            width: parent.width - (pickChip.visible ? pickChip.implicitWidth + parent.spacing : 0)
+                                            text: pickRow.modelData.label
+                                            color: Theme.text
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontBodyLg
+                                            font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Chip {
+                                            id: pickChip
+
+                                            visible: pickRow.modelData.installed === true
+                                            kind: "assist"
+                                            text: "Installed"
+                                            onClicked: root.pick(pickRow.modelData)
+                                        }
+
                                     }
 
                                     Text {
                                         width: parent.width
-                                        text: pickRow.modelData.kind === "app" ? pickRow.modelData.value : pickRow.modelData.extra
+                                        text: root.rowSub(pickRow.modelData)
                                         color: Theme.subtextDim
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontBodySm
@@ -678,14 +724,15 @@ ShellRoot {
 
                                 }
 
-                                Switch {
-                                    id: pickSwitch
+                                CheckLine {
+                                    id: pickCheck
 
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: Theme.dp(12)
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.dp(14)
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: !pickRow.head
                                     checked: !pickRow.head && root.picked(pickRow.modelData)
+                                    enabled: !pickRow.head && !root.pickLocked(pickRow.modelData)
                                     onToggled: root.pick(pickRow.modelData)
                                 }
 
