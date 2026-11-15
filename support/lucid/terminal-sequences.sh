@@ -2,9 +2,9 @@
 # terminal-sequences.sh <colours.json>
 #
 # prints the OSC sequences that repaint a running terminal with a palette:
-# foot (and xterm-likes) accept OSC 4 for the 16 ANSI colours, 10 fg, 11 bg,
-# 12 cursor and 17 selection background. a shell cats the output it at a
-# prompt, so a wallpaper change reaches terminals that are already open.
+# foot (and xterm-likes) accept OSC 4 for the 16 ANSI colours, 10 fg, 11 bg
+# and 17 selection background. a shell cats the output it at a prompt, so a
+# wallpaper change reaches terminals that are already open.
 #
 # the slots mirror support/matugen/templates/foot.ini, so the live repaint
 # and a freshly opened terminal agree.
@@ -23,8 +23,7 @@ BG=$(c surface)
 
 printf '\033]10;%s\033\\' "$FG"
 printf '\033]11;%s\033\\' "$BG"
-printf '\033]12;%s\033\\' "$(c primary)"
-printf '\033]17;%s\033\\' "$(c surface_variant)"
+printf '\033]17;%s\033\\' "$(c secondary_fixed_dim)"
 
 SLOTS=(
     "$(c surface)"          # 0
@@ -49,4 +48,3 @@ for col in "${SLOTS[@]}"; do
     [[ -n "$col" ]] && printf '\033]4;%d;%s\033\\' "$i" "$col"
     i=$((i + 1))
 done
-printf '\n'
