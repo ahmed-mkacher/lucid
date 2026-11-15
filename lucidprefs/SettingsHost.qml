@@ -88,7 +88,7 @@ Scope {
             host.hide();
         }
 
-        // qs ipc call settings show bar
+        // qs ipc call -- settings show bar
         function show(page: string): void {
             host.show(page);
         }

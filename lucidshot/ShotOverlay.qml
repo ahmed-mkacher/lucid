@@ -344,7 +344,7 @@ PanelWindow {
         }
         onSettingsRequested: {
             overlay.close();
-            Quickshell.execDetached(["sh", "-c", "sleep 0.25; qs ipc call settings show capture"]);
+            Quickshell.execDetached(["sh", "-c", "sleep 0.25; qs ipc call -- settings show capture"]);
         }
     }
 
