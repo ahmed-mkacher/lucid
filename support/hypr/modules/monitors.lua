@@ -71,7 +71,10 @@ function M.apply()
             off = off + 1
         end
     end
-    local allow_off = off < #(hl.get_monitors() or {})
+    -- with no outputs to see (config parse) nothing present is counted, so the
+    -- rules go in as written: a connector is disabled on discovery rather than
+    -- switched on to be switched off once hyprland.start runs
+    local allow_off = off == 0 or off < #(hl.get_monitors() or {})
 
     for _, m in ipairs(cfg.monitors) do
         local output = m.output
@@ -187,9 +190,11 @@ LucidMonitors = M
 pcall(M.apply)
 pcall(workspaces, config())
 
--- ponytail: no outputs exist while config is parsed, so the apply above counts
--- no disables; one idempotent re-apply once hyprland is up fixes that. hotplug
--- is left to hyprland's own rules, a re-apply there would re-place every output.
+-- ponytail: the apply above registers the disable rules at parse, so they bind
+-- as each connector is discovered; the re-apply once hyprland is up settles
+-- outputs dropped from the page and the would-disable-the-only-screen guard,
+-- which need live monitors. hotplug is left to hyprland's own rules, a
+-- re-apply there would re-place every output.
 hl.on("hyprland.start", M.apply)
 
 return M
