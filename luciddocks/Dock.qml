@@ -509,8 +509,6 @@ PanelWindow {
             dockWindow.launcherBuilt = true;
         else
             dockWindow.openedFromDock = false;
-        powerDisarm.stop();
-        dockWindow.armedPower = "";
         // window titles only reach lastIpcObject on a refresh, and search reads them
         if (dockWindow.menuOpen)
             toplevelRefresh.restart();
@@ -886,9 +884,6 @@ PanelWindow {
     readonly property string filterQuery: dockWindow.queryFor(dockWindow.rawQuery)
 
     onRawQueryChanged: {
-        // a new query never inherits an armed restart
-        powerDisarm.stop();
-        dockWindow.armedPower = "";
         // another mode's rows wait for the face to fade the old ones out; it
         // calls back on swapped(), and that rebuild reads the query as it is then
         if (launcherLoader.item && launcherLoader.item.holdFor(dockWindow.modeFor(dockWindow.rawQuery)))
@@ -940,7 +935,7 @@ PanelWindow {
     }, {
         "id": "power",
         "name": I18n.tr("Power"),
-        "desc": "Lock, sleep, log out, reboot, power off",
+        "desc": "Lock, sleep, log out, reboot, shut down",
         "glyph": DockIcons.power
     }, {
         "id": "keyboard",
@@ -1375,32 +1370,26 @@ PanelWindow {
         });
     }
 
-    // found by a typed search, beside the apps. reboot, power off and log out
-    // want a second Return, as on the session screen
+    // found by a typed search, beside the apps. each runs on one Return
     readonly property var powerCommands: Power.actions.map((a) => {
         const more = {
-            "lock": [I18n.tr("Lock the session"), "screen", ""],
-            "suspend": [I18n.tr("Sleep, keeping the session in memory"), "sleep", ""],
-            "logout": [I18n.tr("End the session"), I18n.tr("sign out exit"), I18n.tr("log out")],
-            "reboot": [I18n.tr("Reboot the computer"), "reboot", "restart"],
-            "shutdown": [I18n.tr("Power the computer off"), I18n.tr("shutdown poweroff power off"), I18n.tr("shut down")]
-        }[a.id] || ["", "", ""];
+            "lock": [I18n.tr("Lock the session"), "screen"],
+            "suspend": [I18n.tr("Sleep, keeping the session in memory"), "sleep"],
+            "logout": [I18n.tr("End the session"), I18n.tr("sign out exit")],
+            "reboot": [I18n.tr("Reboot the computer"), "reboot"],
+            "shutdown": [I18n.tr("Power the computer off"), I18n.tr("shutdown poweroff power off")]
+        }[a.id] || ["", ""];
         return {
             "id": a.id,
             "name": a.label,
             "desc": more[0],
             "keywords": more[1],
-            "confirm": more[2],
             "glyph": a.icon
         };
     })
 
     function powerRow(cmd) {
-        var armed = dockWindow.armedPower === cmd.id;
-        var desc = cmd.desc;
-        if (armed)
-            desc = "Press Return again to " + cmd.confirm;
-        return dockWindow.makeRow("power", "pow-" + cmd.id, cmd.name, desc, {
+        return dockWindow.makeRow("power", "pow-" + cmd.id, cmd.name, cmd.desc, {
             "glyph": cmd.glyph,
             "payload": cmd.id
         });
@@ -1650,35 +1639,8 @@ PanelWindow {
         }
     }
 
-    // the power action waiting on a second press; one at a time, for rows and buttons alike
-    property string armedPower: ""
-
-    onArmedPowerChanged: {
-        if (!dockWindow.menuOpen)
-            return;
-
-        if (dockWindow.mode === "commands" || (dockWindow.mode === "apps" && dockWindow.filterQuery !== ""))
-            dockWindow.rebuildResults();
-
-    }
-
-    Timer {
-        id: powerDisarm
-
-        interval: 3000
-        onTriggered: dockWindow.armedPower = ""
-    }
-
-    // restart, shut down and log out lose unsaved work: the first press only arms them
+    // restart, shut down and log out lose unsaved work, and still run at once
     function requestPower(id) {
-        var risky = id === "reboot" || id === "shutdown" || id === "logout";
-        if (risky && dockWindow.armedPower !== id) {
-            dockWindow.armedPower = id;
-            powerDisarm.restart();
-            return ;
-        }
-        powerDisarm.stop();
-        dockWindow.armedPower = "";
         dockWindow.menuOpen = false;
         Power.run(id);
     }
@@ -3809,7 +3771,6 @@ PanelWindow {
                 highlightQuery: dockWindow.filterQuery
                 showPowerChips: Prefs.launcherPowerChips
                 powerButtons: String(Prefs.launcherPowerButtons).split(",")
-                armedPower: dockWindow.armedPower
                 onPowerChipTapped: (id) => dockWindow.requestPower(id)
                 onActivated: (index) => dockWindow.activateResult(index)
                 onKeybindActionRequested: (index, modifiers) => dockWindow.keybindResult(index, modifiers)

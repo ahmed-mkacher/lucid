@@ -138,8 +138,6 @@ Item {
     // the power buttons at the end of the search field, while nothing is typed
     property bool showPowerChips: false
     property var powerButtons: []
-    // the one waiting on a second press
-    property string armedPower: ""
 
     signal powerChipTapped(string id)
 
@@ -884,25 +882,15 @@ Item {
                     id: chip
 
                     required property var modelData
-                    readonly property bool armed: face.armedPower === chip.modelData.id
 
                     width: Math.round(36 * face.cs)
                     height: Math.round(36 * face.cs)
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: chip.armed ? Math.round(10 * face.cs) : Theme.pill(width)
-                        color: chip.armed ? Theme.error : Theme.text
-                        opacity: chip.armed ? 1 : (chipTap.pressed ? Theme.statePressed : (chipHover.hovered ? Theme.stateHover : 0))
-
-                        Behavior on radius {
-                            NumberAnimation {
-                                duration: Theme.durFastSpatial
-                                easing.type: Easing.Bezier
-                                easing.bezierCurve: Theme.curveFastSpatial
-                            }
-
-                        }
+                        radius: Theme.pill(width)
+                        color: Theme.text
+                        opacity: chipTap.pressed ? Theme.statePressed : (chipHover.hovered ? Theme.stateHover : 0)
 
                     }
 
@@ -910,7 +898,7 @@ Item {
                         anchors.centerIn: parent
                         name: chip.modelData.icon
                         size: Math.round(20 * face.cs)
-                        color: chip.armed ? Theme.fgError : (chipHover.hovered ? Theme.text : Theme.subtext)
+                        color: chipHover.hovered ? Theme.text : Theme.subtext
                     }
 
                     HoverHandler {

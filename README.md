@@ -539,7 +539,7 @@ while nothing plays.
   colours, each account with its own wallpaper and palette, live wallpapers
   included, and fingerprint login if you want it.
 - **Session screen** (`SUPER`+`Esc`): lock, sleep, log out, restart and shut
-  down on expressive shapes; the ones that cost you work ask twice.
+  down on expressive shapes; each runs on a single press.
 - **Authentication**: Lucid is the session's polkit agent, so every
   administrator prompt comes up in its own dialog.
 

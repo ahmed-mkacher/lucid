@@ -3338,6 +3338,8 @@
   "Round": "Yuvarlak",
   "Round buttons": "Yuvarlak düğmeler",
   "Round buttons at the end of the search field while nothing is typed. Restart, shut down and log out turn red on the first press and act on the second.": "Hiçbir şey yazılmadığında arama alanının sonundaki yuvarlak düğmeler. Yeniden başlatın, kapatın ve oturumu kapatın, ilk basışta kırmızıya dönün ve ikinci basışta harekete geçin.",
+  "Round buttons at the end of the search field while nothing is typed. Reboot, shut down and log out run on the first press.": "Round buttons at the end of the search field while nothing is typed. Reboot, shut down and log out run on the first press.",
+  "Lock, sleep, log out, reboot and shut down turn up when you type them, from three letters. Each one runs on a single Return.": "Lock, sleep, log out, reboot and shut down turn up when you type them, from three letters. Each one runs on a single Return.",
   "Round switches that turn into shapes as they come on.": "Açıldıkça şekillere dönüşen yuvarlak anahtarlar.",
   "Rounded tips": "Yuvarlak ipuçları",
   "Rounds": "Turlar",

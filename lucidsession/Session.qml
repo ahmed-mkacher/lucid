@@ -5,18 +5,14 @@ import Quickshell.Wayland
 import qs
 import qs.lucidui
 
-// the way out: lock, sleep, log out, restart or shut down, each on its own
-// expressive shape. the last three ask twice, so a stray key never costs work
+// the way out: lock, sleep, log out, reboot or shut down, each on its own
+// expressive shape, and each on a single press
 PanelWindow {
     id: ses
 
     property bool open: false
     property var onScreen: null
-    // the action waiting for its second press
-    property string armed: ""
     property int focusIndex: 0
-    // runs 1 to 0 while an action is armed
-    property real armLeft: 0
     property real reveal: ses.open ? 1 : 0
     readonly property var actions: [{
         "id": "lock",
@@ -38,30 +34,26 @@ PanelWindow {
         "icon": "logout",
         "shape": "pill",
         "key": Qt.Key_E,
-        "hint": I18n.tr("E"),
-        "ask": I18n.tr("Log out and close everything?")
+        "hint": I18n.tr("E")
     }, {
         "id": "reboot",
         "label": "Reboot",
         "icon": "restart_alt",
         "shape": "cookie9",
         "key": Qt.Key_R,
-        "hint": "R",
-        "ask": "Reboot now?"
+        "hint": "R"
     }, {
         "id": "shutdown",
-        "label": "Power off",
+        "label": I18n.tr("Shut down"),
         "icon": "power_settings_new",
         "shape": "sunny",
         "key": Qt.Key_P,
-        "hint": "P",
-        "ask": "Power off now?"
+        "hint": "P"
     }]
     readonly property string who: Users.me ? Users.displayName(Users.me).split(" ")[0] : Quickshell.env("USER")
 
     function show() {
         ses.onScreen = Monitors.focusedScreen || Monitors.mainScreen;
-        ses.armed = "";
         ses.focusIndex = 0;
         ses.open = true;
         Sys.hold("session", true, 5000);
@@ -69,19 +61,12 @@ PanelWindow {
 
     function hide() {
         ses.open = false;
-        ses.armed = "";
         Sys.hold("session", false);
     }
 
     function press(i) {
         var a = ses.actions[i];
         ses.focusIndex = i;
-        if (a.ask && ses.armed !== a.id) {
-            ses.armed = a.id;
-            disarm.restart();
-            armAnim.restart();
-            return ;
-        }
         ses.hide();
         // let the screen clear before the session goes
         runLater.pending = a.id;
@@ -118,23 +103,6 @@ PanelWindow {
             easing.bezierCurve: Theme.curveDefaultSpatial
         }
 
-    }
-
-    NumberAnimation {
-        id: armAnim
-
-        target: ses
-        property: "armLeft"
-        from: 1
-        to: 0
-        duration: disarm.interval
-    }
-
-    Timer {
-        id: disarm
-
-        interval: 4000
-        onTriggered: ses.armed = ""
     }
 
     Timer {
@@ -174,16 +142,11 @@ PanelWindow {
         opacity: Math.min(1, ses.reveal * 1.4)
         Keys.onPressed: (e) => {
             if (e.key === Qt.Key_Escape) {
-                if (ses.armed !== "")
-                    ses.armed = "";
-                else
-                    ses.hide();
+                ses.hide();
             } else if (e.key === Qt.Key_Left || e.key === Qt.Key_Backtab || (e.key === Qt.Key_Tab && (e.modifiers & Qt.ShiftModifier))) {
                 ses.focusIndex = (ses.focusIndex + ses.actions.length - 1) % ses.actions.length;
-                ses.armed = "";
             } else if (e.key === Qt.Key_Right || e.key === Qt.Key_Tab) {
                 ses.focusIndex = (ses.focusIndex + 1) % ses.actions.length;
-                ses.armed = "";
             } else if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter || e.key === Qt.Key_Space) {
                 ses.press(ses.focusIndex);
             } else {
@@ -226,16 +189,14 @@ PanelWindow {
                     weight: 560
                     rounded: 100
                     color: "white"
-                    text: ses.armed !== "" ? ses.actions.find((a) => {
-                        return a.id === ses.armed;
-                    }).ask : I18n.tr("See you soon, %1", ses.who)
+                    text: I18n.tr("See you soon, %1", ses.who)
                 }
 
                 LText {
                     anchors.horizontalCenter: parent.horizontalCenter
                     role: "titleMedium"
                     color: Qt.rgba(1, 1, 1, 0.72)
-                    text: ses.armed !== "" ? I18n.tr("Press it again to go ahead, Esc to stay") : (Sys.uptime > 0 ? I18n.tr("Up for %1", Sys.duration(Sys.uptime)) : " ")
+                    text: Sys.uptime > 0 ? I18n.tr("Up for %1", Sys.duration(Sys.uptime)) : " "
                 }
 
             }
@@ -253,7 +214,6 @@ PanelWindow {
                         required property var modelData
                         required property int index
                         readonly property bool focused: ses.focusIndex === tile.index
-                        readonly property bool isArmed: ses.armed === tile.modelData.id
                         readonly property bool hot: tile.focused || tileTap.containsMouse
                         // each tile rises into place a beat after the one before
                         readonly property real enter: Math.max(0, Math.min(1, ses.reveal * 1.6 - tile.index * 0.12))
@@ -288,9 +248,9 @@ PanelWindow {
                             height: Theme.dp(136)
                             shape: tile.modelData.shape
                             to: "circle"
-                            morph: tile.isArmed ? 0 : (tile.hot ? 0.0 : 0.55)
-                            color: tile.isArmed ? Theme.error : (tile.hot ? Theme.primary : Theme.withBlur(Theme.surfaceHigh))
-                            rotation: tile.isArmed ? 360 : (tile.hot ? 22 : 0)
+                            morph: tile.hot ? 0.0 : 0.55
+                            color: tile.hot ? Theme.primary : Theme.withBlur(Theme.surfaceHigh)
+                            rotation: tile.hot ? 22 : 0
                             scale: tileTap.pressed ? 0.92 : (tile.hot ? 1.06 : 1)
                             transform: Jelly {
                                 id: blobJelly
@@ -310,7 +270,7 @@ PanelWindow {
 
                             Behavior on rotation {
                                 NumberAnimation {
-                                    duration: tile.isArmed ? 900 : Theme.durSlowSpatial
+                                    duration: Theme.durSlowSpatial
                                     easing.type: Easing.Bezier
                                     easing.bezierCurve: Theme.curveDefaultSpatial
                                 }
@@ -344,27 +304,14 @@ PanelWindow {
                             anchors.centerIn: blob
                             name: tile.modelData.icon
                             size: Theme.dp(46)
-                            fill: tile.hot || tile.isArmed ? 1 : 0
-                            color: tile.isArmed ? Theme.fgError : (tile.hot ? Theme.fgPrimary : Theme.text)
+                            fill: tile.hot ? 1 : 0
+                            color: tile.hot ? Theme.fgPrimary : Theme.text
                             transform: Scale {
                                 origin.x: blobIcon.width / 2
                                 origin.y: blobIcon.height / 2
                                 xScale: blobJelly.xScale
                                 yScale: blobJelly.yScale
                             }
-                        }
-
-                        // the countdown before an armed action gives up
-                        CircularProgress {
-                            visible: tile.isArmed
-                            anchors.centerIn: blob
-                            width: Theme.dp(156)
-                            height: Theme.dp(156)
-                            thickness: Theme.dp(4)
-                            showTrack: false
-                            animated: false
-                            color: Theme.error
-                            value: ses.armLeft
                         }
 
                         Column {
@@ -397,12 +344,9 @@ PanelWindow {
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onEntered: {
-                                if (ses.focusIndex !== tile.index) {
+                                if (ses.focusIndex !== tile.index)
                                     ses.focusIndex = tile.index;
-                                    if (ses.armed !== tile.modelData.id)
-                                        ses.armed = "";
 
-                                }
                             }
                             onClicked: ses.press(tile.index)
                         }

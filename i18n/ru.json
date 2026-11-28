@@ -3354,6 +3354,8 @@
   "Round": "Круглый",
   "Round buttons": "Круглые кнопки",
   "Round buttons at the end of the search field while nothing is typed. Restart, shut down and log out turn red on the first press and act on the second.": "Круглые кнопки в конце поля поиска, пока ничего не набрано. Перезагрузка, выключение и выход становятся красными после первого нажатия и действуют по второму.",
+  "Round buttons at the end of the search field while nothing is typed. Reboot, shut down and log out run on the first press.": "Round buttons at the end of the search field while nothing is typed. Reboot, shut down and log out run on the first press.",
+  "Lock, sleep, log out, reboot and shut down turn up when you type them, from three letters. Each one runs on a single Return.": "Lock, sleep, log out, reboot and shut down turn up when you type them, from three letters. Each one runs on a single Return.",
   "Round switches that turn into shapes as they come on.": "Круглые переключатели, которые превращаются в фигуры при включении.",
   "Rounded tips": "Скруглённые кончики",
   "Rounds": "Круги",
