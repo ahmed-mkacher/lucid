@@ -83,7 +83,8 @@ Rectangle {
             Updates.answer(askText.text);
     }
 
-    width: Theme.dp(480)
+    // a default: a parent that anchors both sides sets the width instead
+    implicitWidth: Theme.dp(480)
     height: body.implicitHeight + Theme.dp(56) + (card.logOpen ? card.logFull + body.spacing : 0)
     radius: Theme.shapeXl
     color: Theme.bg
