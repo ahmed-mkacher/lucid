@@ -471,7 +471,7 @@ QtObject {
         });
         out.push({
             "id": "shutdown",
-            "label": "Power off",
+            "label": "Shut down",
             "glyph": "power",
             "confirm": true
         });

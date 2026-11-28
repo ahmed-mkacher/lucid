@@ -48,7 +48,7 @@ SettingCard {
         "label": "Reboot"
     }, {
         "id": "shutdown",
-        "label": "Power off"
+        "label": I18n.tr("Shut down")
     }]
     readonly property var powerOn: String(Prefs.powerModuleActions || "").split(",").filter((id) => {
         return card.powerCatalogue.some((a) => {

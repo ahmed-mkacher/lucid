@@ -978,7 +978,7 @@ Singleton {
         },
         {
             "id": "shutdown",
-            "label": "Power off",
+            "label": I18n.tr("Shut down"),
             "glyph": "power",
             "confirm": true
         }

@@ -47,7 +47,7 @@ BarPill {
         "confirm": true
     }, {
         "id": "shutdown",
-        "label": "Power off",
+        "label": I18n.tr("Shut down"),
         "icon": "power",
         "confirm": true
     }]

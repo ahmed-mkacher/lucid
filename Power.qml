@@ -14,10 +14,10 @@ Singleton {
         { "id": "lock", "label": I18n.tr("Lock"), "icon": "lock" },
         { "id": "suspend", "label": I18n.tr("Sleep"), "icon": "bedtime" },
         { "id": "logout", "label": I18n.tr("Log out"), "icon": "logout" },
-        // ponytail: kept the user's "Reboot"/"Power off" wording — the catalogs
-        // key off upstream's "Restart"/"Shut down", so these stay untranslated
+        // ponytail: "Reboot" stays untranslated — the catalogs key off upstream's
+        // "Restart"; "Shut down" is a real key
         { "id": "reboot", "label": "Reboot", "icon": "restart_alt" },
-        { "id": "shutdown", "label": "Power off", "icon": "power_settings_new" }
+        { "id": "shutdown", "label": I18n.tr("Shut down"), "icon": "power_settings_new" }
     ]
 
     readonly property int profile: PowerProfiles.profile
