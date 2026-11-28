@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import qs
 
 // m3 expressive icon button. toggles fill their glyph and square off when on
@@ -138,6 +139,11 @@ Item {
 
         }
 
+    }
+
+    ToolTip {
+        visible: ib.tooltip !== "" && area.containsMouse
+        text: ib.tooltip
     }
 
 }

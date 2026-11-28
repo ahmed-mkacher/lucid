@@ -61,6 +61,8 @@ Item {
         "blurb": I18n.tr("Your Desktop folder on the wallpaper, beside the widgets")
     }]
     property int index: 0
+    // the slideshow pauses while a list or the install card is up
+    property bool live: true
     // the caption and the gap above it: the window sizes the picture round it
     readonly property real footHeight: caption.implicitHeight + Theme.dp(20)
     // the default palette's primary until the first picture is read
@@ -122,7 +124,7 @@ Item {
 
         interval: 7000
         repeat: true
-        running: tour.visible
+        running: tour.visible && tour.live
         onTriggered: tour.index = (tour.index + 1) % tour.slides.length
     }
 
@@ -147,6 +149,8 @@ Item {
 
                 width: 48
                 height: 27
+                // out of the visible clip, but still painted: a hidden Canvas never paints
+                y: -Theme.dp(27)
                 renderStrategy: Canvas.Immediate
                 onSrcChanged: {
                     if (probe.isImageLoaded(probe.src))
@@ -211,12 +215,14 @@ Item {
                 spacing: Theme.dp(4)
 
                 Text {
+                    width: parent.width
                     text: tour.slides[tour.index].title
                     color: Theme.accent
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontTitleLg
                     font.variableAxes: Theme.axes(Theme.fontTitleLg, 560, 0)
                     font.weight: Font.DemiBold
+                    elide: Text.ElideRight
                 }
 
                 Text {
@@ -255,7 +261,7 @@ Item {
                             id: dotArea
 
                             anchors.fill: parent
-                            anchors.margins: -Theme.dp(4)
+                            anchors.margins: -Theme.dp(3)
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: tour.go(parent.index)

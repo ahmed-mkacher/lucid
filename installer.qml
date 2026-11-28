@@ -2,6 +2,7 @@ import "lucidprefs"
 import "lucidupdate"
 import "support/installer"
 import QtQuick
+import QtQuick.Controls.Basic
 import Quickshell
 import Quickshell.Io
 import qs
@@ -176,17 +177,6 @@ ShellRoot {
         return !r.installed;
     }
 
-    // the line under a row: the command an app opens, what a look item touches,
-    // or the package to install before a missing look tool can be picked
-    function rowSub(r) {
-        if (r.kind === "app")
-            return r.value;
-        if (!r.installed)
-            return "install " + r.value + " first";
-
-        return r.extra;
-    }
-
     // a switch by its flag, for the two whose picks ride along with it
     function choice(flag) {
         return root.choices.find((c) => {
@@ -334,8 +324,8 @@ ShellRoot {
 
         title: I18n.tr("Install Lucid")
         // as tall as the choices, and as wide as a 16:9 picture that tall, up to the screen
-        implicitHeight: welcome.implicitHeight + Theme.dp(64)
-        implicitWidth: Math.min(side.width + Theme.dp(44) + Math.round((win.implicitHeight - Theme.dp(32) - tour.footHeight) * 16 / 9), (win.screen ? win.screen.width : 1920) - Theme.dp(80))
+        implicitHeight: Math.min(welcome.implicitHeight + Theme.dp(64), (win.screen ? win.screen.height : 1080) - Theme.dp(80))
+        implicitWidth: Math.min(side.width + Theme.dp(32) + Math.round((win.implicitHeight - Theme.dp(32) - tour.footHeight) * 16 / 9), (win.screen ? win.screen.width : 1920) - Theme.dp(80))
         // one size: Hyprland floats a window that cannot be resized
         minimumSize: Qt.size(win.implicitWidth, win.implicitHeight)
         maximumSize: Qt.size(win.implicitWidth, win.implicitHeight)
@@ -350,8 +340,7 @@ ShellRoot {
             anchors.bottom: parent.bottom
             anchors.right: side.left
             anchors.margins: Theme.dp(16)
-            anchors.leftMargin: Theme.dp(28)
-            anchors.rightMargin: Theme.dp(4)
+            live: root.page === "" && !root.running
         }
 
         Item {
@@ -376,21 +365,25 @@ ShellRoot {
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.dp(28)
-                z: 1
+                z: 0
+                enabled: !root.running
                 icon: Theme.isLight ? "dark_mode" : "light_mode"
                 tooltip: Theme.isLight ? I18n.tr("Dark mode") : I18n.tr("Light mode")
                 onClicked: root.mode = Theme.isLight ? "dark" : "light"
             }
 
-            // the choices, until Install
-            Column {
-                id: welcome
+            // the choices, until Install. scrolls when the screen is too short for them
+            Flickable {
+                id: welcomeScroll
 
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.margins: Theme.dp(32)
-                spacing: Theme.dp(6)
+                contentHeight: welcome.implicitHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
                 opacity: root.running || root.page !== "" ? 0 : 1
                 visible: opacity > 0
                 enabled: !root.running && root.page === ""
@@ -402,178 +395,209 @@ ShellRoot {
 
                 }
 
-                Row {
-                    spacing: Theme.dp(14)
+                Column {
+                    id: welcome
 
-                    Image {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.dp(44)
-                        height: Theme.dp(44)
-                        source: Qt.resolvedUrl("assets/logo-mark.svg")
-                        sourceSize: Qt.size(width * 2, height * 2)
+                    width: welcomeScroll.width
+
+                    Row {
+                        spacing: Theme.dp(14)
+
+                        Image {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.dp(44)
+                            height: Theme.dp(44)
+                            source: Qt.resolvedUrl("assets/logo-mark.svg")
+                            sourceSize: Qt.size(width * 2, height * 2)
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: I18n.tr("Welcome to Lucid")
+                            color: Theme.text
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontHeadlineLg
+                            font.variableAxes: Theme.axes(Theme.fontHeadlineLg, 560, 0)
+                            font.weight: Font.DemiBold
+                        }
+
+                    }
+
+                    // one spacer per gap: the column itself adds no spacing
+                    Item {
+                        width: 1
+                        height: Theme.dp(10)
                     }
 
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: I18n.tr("Welcome to Lucid")
-                        color: Theme.text
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontHeadlineLg
-                        font.variableAxes: Theme.axes(Theme.fontHeadlineLg, 560, 0)
-                        font.weight: Font.DemiBold
-                    }
-
-                }
-
-                Item {
-                    width: 1
-                    height: Theme.dp(4)
-                }
-
-                Text {
-                    width: parent.width
-                    text: I18n.tr("%1Pick what comes with it. The installer asks before anything big, and all of it can be changed later in Settings.", (Updates.current !== "" ? "v" + Updates.current + " · " : ""))
-                    color: Theme.subtext
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontBodyMd
-                    font.variableAxes: Theme.axes(Theme.fontBodyMd, 420, 0)
-                    lineHeight: 1.35
-                    wrapMode: Text.WordWrap
-                }
-
-                Item {
-                    width: 1
-                    height: Theme.dp(12)
-                }
-
-                Repeater {
-                    model: root.choices
-
-                    Rectangle {
-                        id: row
-
-                        required property var modelData
-                        required property int index
-                        readonly property bool locked: root.locked(modelData)
-
                         width: parent.width
-                        height: Theme.dp(54)
-                        radius: index === 0 ? Theme.dp(20) : index === root.choices.length - 1 ? Theme.dp(20) : Theme.dp(6)
-                        color: rowArea.containsMouse && !row.locked ? Theme.bgHigh : Theme.bgTile
-                        opacity: row.locked ? 0.5 : 1
+                        text: I18n.tr("%1Pick what comes with it. The installer asks before anything big, and all of it can be changed later in Settings.", (Updates.current !== "" ? "v" + Updates.current + " · " : ""))
+                        color: Theme.subtext
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontBodyMd
+                        font.variableAxes: Theme.axes(Theme.fontBodyMd, 420, 0)
+                        lineHeight: 1.35
+                        wrapMode: Text.WordWrap
+                    }
 
-                        MouseArea {
-                            id: rowArea
+                    Item {
+                        width: 1
+                        height: Theme.dp(18)
+                    }
 
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: row.locked ? Qt.ArrowCursor : Qt.PointingHandCursor
-                            onClicked: {
-                                if (!row.locked)
-                                    root.toggle(row.modelData.flag);
+                    // the rows keep their 6 dp gap here, so the spacers above and
+                    // below are the only source of the gaps around them
+                    Column {
+                        width: parent.width
+                        spacing: Theme.dp(6)
 
-                            }
-                        }
+                        Repeater {
+                            model: root.choices
 
-                        Icon {
-                            id: rowIcon
+                            Rectangle {
+                                id: row
 
-                            anchors.left: parent.left
-                            anchors.leftMargin: Theme.dp(18)
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: row.modelData.icon
-                            size: Theme.dp(20)
-                            color: root.isOn(row.modelData) ? Theme.accent : Theme.subtextDim
-                        }
+                                required property var modelData
+                                required property int index
+                                readonly property bool locked: root.locked(modelData)
 
-                        Column {
-                            anchors.left: rowIcon.right
-                            anchors.leftMargin: Theme.dp(14)
-                            anchors.right: sw.left
-                            anchors.rightMargin: Theme.dp(12)
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: Theme.dp(2)
-
-                            Text {
-                                text: row.modelData.label
-                                color: Theme.text
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontBodyLg
-                                font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
-                            }
-
-                            Text {
                                 width: parent.width
-                                text: !row.locked ? root.subOf(row.modelData) : row.modelData.needsText
-                                color: Theme.subtextDim
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontBodySm
-                                font.variableAxes: Theme.axes(Theme.fontBodySm, 420, 0)
-                                elide: Text.ElideRight
+                                height: Theme.dp(54)
+                                radius: {
+                                    if (index === 0 || index === root.choices.length - 1)
+                                        return Theme.rad(20);
+
+                                    return Theme.rad(6);
+                                }
+                                color: rowArea.containsMouse && !row.locked ? Theme.bgHigh : Theme.bgTile
+                                border.width: row.activeFocus ? 2 : 0
+                                border.color: Theme.accent
+                                activeFocusOnTab: !row.locked
+                                Keys.onSpacePressed: root.toggle(row.modelData.flag)
+
+                                MouseArea {
+                                    id: rowArea
+
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: row.locked ? Qt.ArrowCursor : Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (!row.locked)
+                                            root.toggle(row.modelData.flag);
+
+                                    }
+                                }
+
+                                Icon {
+                                    id: rowIcon
+
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: Theme.dp(18)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    name: row.modelData.icon
+                                    size: Theme.dp(20)
+                                    color: root.isOn(row.modelData) ? Theme.accent : Theme.subtextDim
+                                }
+
+                                Column {
+                                    anchors.left: rowIcon.right
+                                    anchors.leftMargin: Theme.dp(14)
+                                    anchors.right: sw.left
+                                    anchors.rightMargin: Theme.dp(12)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: Theme.dp(2)
+
+                                    Text {
+                                        width: parent.width
+                                        text: row.modelData.label
+                                        color: Theme.text
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontBodyLg
+                                        font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        text: !row.locked ? root.subOf(row.modelData) : row.modelData.needsText
+                                        color: Theme.subtextDim
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontBodySm
+                                        font.variableAxes: Theme.axes(Theme.fontBodySm, 420, 0)
+                                        elide: Text.ElideRight
+                                    }
+
+                                }
+
+                                Switch {
+                                    id: sw
+
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.dp(16)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    checked: root.isOn(row.modelData)
+                                    disabled: row.locked
+                                    onToggled: root.toggle(row.modelData.flag)
+                                }
+
                             }
 
                         }
 
-                        Switch {
-                            id: sw
-
-                            anchors.right: parent.right
-                            anchors.rightMargin: Theme.dp(16)
-                            anchors.verticalCenter: parent.verticalCenter
-                            checked: root.isOn(row.modelData)
-                            disabled: row.locked
-                            onToggled: root.toggle(row.modelData.flag)
-                        }
-
                     }
 
-                }
-
-                Row {
-                    width: parent.width
-                    spacing: Theme.dp(8)
-
-                    M3Button {
-                        text: root.appSel.length > 0 ? "Apps · " + root.appSel.length : "Choose apps"
-                        variant: "tonal"
-                        iconPath: "dock"
-                        onClicked: root.page = "app"
+                    Item {
+                        width: 1
+                        height: Theme.dp(6)
                     }
-
-                    M3Button {
-                        text: root.lookSel.length > 0 ? "Look · " + root.lookSel.length : "Choose your look"
-                        variant: "tonal"
-                        iconPath: "terminal"
-                        onClicked: root.page = "look"
-                    }
-
-                }
-
-                Item {
-                    width: 1
-                    height: Theme.dp(2)
-                }
-
-                Item {
-                    width: parent.width
-                    height: Theme.dp(64)
 
                     Row {
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
+                        width: parent.width
                         spacing: Theme.dp(8)
 
                         M3Button {
-                            text: I18n.tr("Quit")
-                            variant: "text"
-                            onClicked: Qt.quit()
+                            text: root.appSel.length > 0 ? "Apps · " + root.appSel.length : "Choose apps"
+                            variant: "tonal"
+                            iconPath: "dock"
+                            onClicked: root.page = "app"
                         }
 
                         M3Button {
-                            text: I18n.tr("Install")
-                            variant: "filled"
-                            iconPath: "download"
-                            onClicked: root.install()
+                            text: root.lookSel.length > 0 ? "Look · " + root.lookSel.length : "Choose your look"
+                            variant: "tonal"
+                            iconPath: "terminal"
+                            onClicked: root.page = "look"
+                        }
+
+                    }
+
+                    Item {
+                        width: 1
+                        height: Theme.dp(8)
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: Theme.dp(64)
+
+                        Row {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            spacing: Theme.dp(8)
+
+                            M3Button {
+                                text: I18n.tr("Quit")
+                                variant: "text"
+                                onClicked: Qt.quit()
+                            }
+
+                            M3Button {
+                                text: I18n.tr("Install")
+                                variant: "filled"
+                                iconPath: "download"
+                                onClicked: root.install()
+                            }
+
                         }
 
                     }
@@ -595,6 +619,13 @@ ShellRoot {
                 anchors.rightMargin: Theme.dp(32)
                 opacity: root.page !== "" && !root.running ? 1 : 0
                 visible: opacity > 0
+
+                Behavior on opacity {
+                    NumberAnimation {
+                        duration: Theme.durShort
+                    }
+
+                }
 
                 Text {
                     id: pickHead
@@ -635,6 +666,41 @@ ShellRoot {
                     contentHeight: pickCol.implicitHeight
                     boundsBehavior: Flickable.StopAtBounds
 
+                    // a new list starts at its top, not where the other one was left
+                    Connections {
+                        target: root
+
+                        function onPageChanged() {
+                            pickList.contentY = 0;
+                        }
+                    }
+
+                    ScrollBar.vertical: ScrollBar {
+                        id: scrollBar
+
+                        policy: ScrollBar.AsNeeded
+                        width: Theme.dp(10)
+
+                        contentItem: Rectangle {
+                            implicitWidth: scrollBar.pressed ? Theme.dp(8) : Theme.dp(5)
+                            radius: width / 2
+                            color: scrollBar.pressed ? Theme.accent : (scrollBar.hovered ? Theme.alpha(Theme.text, 0.4) : Theme.alpha(Theme.text, 0.2))
+
+                            Behavior on implicitWidth {
+                                NumberAnimation {
+                                    duration: Theme.durQuick
+                                }
+
+                            }
+
+                        }
+
+                        background: Rectangle {
+                            color: "transparent"
+                        }
+
+                    }
+
                     Column {
                         id: pickCol
 
@@ -651,9 +717,14 @@ ShellRoot {
                                 readonly property bool head: modelData.kind === "head"
 
                                 width: parent.width
-                                height: pickRow.head ? Theme.dp(32) : Theme.dp(48)
-                                radius: Theme.dp(8)
+                                height: pickRow.head ? Theme.dp(32) : Theme.dp(40)
+                                radius: Theme.rad(8)
+                                clip: true
                                 color: !pickRow.head && pickArea.containsMouse ? Theme.bgHigh : (pickRow.head ? "transparent" : Theme.bgTile)
+                                border.width: pickRow.activeFocus ? 2 : 0
+                                border.color: Theme.accent
+                                activeFocusOnTab: !pickRow.head && !root.pickLocked(pickRow.modelData)
+                                Keys.onSpacePressed: root.pick(pickRow.modelData)
 
                                 MouseArea {
                                     id: pickArea
@@ -661,7 +732,7 @@ ShellRoot {
                                     anchors.fill: parent
                                     enabled: !pickRow.head && !root.pickLocked(pickRow.modelData)
                                     hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
+                                    cursorShape: pickArea.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: root.pick(pickRow.modelData)
                                 }
 
@@ -678,50 +749,34 @@ ShellRoot {
                                     font.variableAxes: Theme.axes(Theme.fontBodySm, 560, 0)
                                 }
 
-                                Column {
+                                Text {
                                     anchors.left: pickCheck.right
                                     anchors.leftMargin: Theme.dp(10)
-                                    anchors.right: parent.right
-                                    anchors.rightMargin: Theme.dp(14)
+                                    anchors.right: pickChip.visible ? pickChip.left : parent.right
+                                    anchors.rightMargin: pickChip.visible ? Theme.dp(8) : Theme.dp(24)
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: !pickRow.head
-                                    spacing: Theme.dp(1)
+                                    text: pickRow.modelData.label
+                                    color: Theme.text
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontBodyLg
+                                    font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
+                                    elide: Text.ElideRight
+                                    // the check dims itself; the text dims once here
+                                    opacity: root.pickLocked(pickRow.modelData) ? Theme.disabledContent : 1
+                                }
 
-                                    Row {
-                                        width: parent.width
-                                        spacing: Theme.dp(8)
+                                // a status, not a control. pinned to the row, clear of the bar
+                                Chip {
+                                    id: pickChip
 
-                                        Text {
-                                            width: parent.width - (pickChip.visible ? pickChip.implicitWidth + parent.spacing : 0)
-                                            text: pickRow.modelData.label
-                                            color: Theme.text
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontBodyLg
-                                            font.variableAxes: Theme.axes(Theme.fontBodyLg, 480, 0)
-                                            elide: Text.ElideRight
-                                        }
-
-                                        Chip {
-                                            id: pickChip
-
-                                            visible: pickRow.modelData.installed === true
-                                            kind: "assist"
-                                            text: "Installed"
-                                            onClicked: root.pick(pickRow.modelData)
-                                        }
-
-                                    }
-
-                                    Text {
-                                        width: parent.width
-                                        text: root.rowSub(pickRow.modelData)
-                                        color: Theme.subtextDim
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fontBodySm
-                                        font.variableAxes: Theme.axes(Theme.fontBodySm, 420, 0)
-                                        elide: Text.ElideRight
-                                    }
-
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: Theme.dp(24)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: pickRow.modelData.installed === true
+                                    kind: "assist"
+                                    text: "Installed"
+                                    disabled: true
                                 }
 
                                 CheckLine {
@@ -752,7 +807,7 @@ ShellRoot {
                     spacing: Theme.dp(8)
 
                     M3Button {
-                        text: "Done"
+                        text: I18n.tr("Back")
                         variant: "filled"
                         onClicked: root.page = ""
                     }
