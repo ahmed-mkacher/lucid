@@ -209,6 +209,27 @@ PanelWindow {
     // the way they are stacked: special workspace, floating, tiled, each by
     // how recently it had the focus
     function adoptWindows(text) {
+        // the lock screen's style editor covers every window on its display:
+        // what can be taken there is the editor's own, the lock it is editing
+        if (LockStyle.editorShown && LockStyle.editorScreen === overlay.outputName()) {
+            stage.windows = LockStyle.shotTargets.map((t) => {
+                return {
+                    "x": t.x,
+                    "y": t.y,
+                    "w": t.w,
+                    "h": t.h,
+                    "title": t.title,
+                    "cls": I18n.tr("Lock screen style"),
+                    "address": "",
+                    "floating": true,
+                    "fullscreen": false,
+                    "special": false,
+                    "focus": 0,
+                    "round": t.round
+                };
+            });
+            return ;
+        }
         let data = null;
         try {
             data = JSON.parse(text);
@@ -452,7 +473,7 @@ PanelWindow {
                 const f = this.text.trim().split(/\s+/);
                 const w = parseInt(f[0]), h = parseInt(f[1]);
                 if (!(w > 0 && h > 0)) {
-                    overlay.notify("broken_image", "That picture could not be opened", true);
+                    overlay.notify("broken_image", I18n.tr("That picture could not be opened"), true);
                     return ;
                 }
                 stage.editing = true;
@@ -485,7 +506,7 @@ PanelWindow {
         interval: 100
         onTriggered: {
             overlay.wantWhole = false;
-            const why = freeze.lastError !== "" ? freeze.lastError : "grim exited with " + freeze.lastExit;
+            const why = freeze.lastError !== "" ? freeze.lastError : I18n.tr("grim exited with %1", freeze.lastExit);
             console.warn("lucidshot: could not freeze the screen: " + why);
             overlay.freezeFailed(why);
         }

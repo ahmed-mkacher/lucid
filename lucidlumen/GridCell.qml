@@ -25,7 +25,6 @@ Item {
     readonly property bool isCurrent: cell.tab !== null && cell.tab.current === cell.index && cell.pane.keyboardFocus
     readonly property real iconSize: cell.pane ? cell.pane.iconSize : Theme.dp(64)
     property bool dropping: false
-    property url dragImage
 
     width: GridView.view ? GridView.view.cellWidth : Theme.dp(120)
     height: GridView.view ? GridView.view.cellHeight : Theme.dp(120)
@@ -77,10 +76,16 @@ Item {
         if (cell.pane && cell.pane.cascading)
             cell.arrive(cell.pane.beatsFor(cell.index));
 
-        Qt.callLater(function() {
-            cell.placed = true;
-        });
     }
+
+    // placed once the view has positioned it; the timer dies with the cell,
+    // where a callLater closure outlived it and touched a null cell
+    Timer {
+        interval: 0
+        running: true
+        onTriggered: cell.placed = true
+    }
+
     transform: Translate {
         id: slide
     }
@@ -195,7 +200,7 @@ Item {
             if (Math.abs(mouse.x - area.pressAt.x) + Math.abs(mouse.y - area.pressAt.y) < Theme.dp(8))
                 return ;
 
-            cell.pane.startDrag(cell.pane.dragUris(cell.uri), cell.dragImage);
+            cell.pane.startDrag(cell.pane.dragUris(cell.uri), glyph, area);
         }
         onPressed: (mouse) => {
             area.pressAt = Qt.point(mouse.x, mouse.y);
@@ -204,9 +209,6 @@ Item {
                 if (!cell.selected && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier)))
                     cell.tab.selectOnly(cell.index);
 
-                glyph.grabToImage(function(r) {
-                    cell.dragImage = r.url;
-                });
             }
         }
         onClicked: (mouse) => {

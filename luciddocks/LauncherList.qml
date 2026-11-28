@@ -15,12 +15,19 @@ Item {
     property int currentIndex: 0
     // what to embolden in each title
     property string query: ""
-    property string emptyLabel: "No results"
+    property string emptyLabel: I18n.tr("No results")
     property string emptyHint: ""
     // an empty apps search is where the prefixes are worth teaching
     property bool showPrefixes: false
     // the settled view height; view.height is mid-animation while the panel resizes
     property real stableHeight: 0
+    // set by the face while one mode's rows trade for another's, out of sight:
+    // rows neither fade nor glide, and the pill lands where it is going. the
+    // view applies the change at its next polish, so this outlasts the swap
+    property bool swapping: false
+    // the pill's one feel, which a keyboard scroll shares: on different clocks
+    // the pill dipped past the last row and came back
+    readonly property int pillMs: Theme.ms(180)
     // the model's count, not the view's: the view only announces a count that
     // differs from its last layout, so 11 rows to none to 11 never reached us
     readonly property int count: list.model ? list.model.count : 0
@@ -48,14 +55,15 @@ Item {
         for (var i = 0; i < list.model.count; i++) h += list.rowHeight(i) + list.rowSpacing
         return h - list.rowSpacing + list.bottomPad;
     }
-    readonly property real maxScroll: Math.max(0, list.contentExtent - list.viewport)
     // reading view.contentHeight here fed rowWidth back into the layout and looped
     readonly property bool needsScrollbar: list.contentExtent > list.viewport
     // only give up the gutter when the scrollbar is actually there
     readonly property int rowWidth: Math.max(0, view.width - (list.needsScrollbar ? Theme.dp(14) : 0))
     // the head only earns its rule once something is hidden above
-    readonly property bool scrolled: view.contentY > 1
-    readonly property real selectionY: list.rowY(list.currentIndex)
+    readonly property bool scrolled: view.contentY > view.originY + 1
+    // the view's own row, not rowY(): with rows of mixed heights ListView only
+    // estimates where unbuilt rows sit, so its content can start above 0
+    readonly property real selectionY: view.currentItem ? view.currentItem.y : list.rowY(list.currentIndex)
     readonly property real selectionHeight: list.rowHeight(list.currentIndex)
     readonly property int hoveredIndex: {
         if (!listHover.hovered)
@@ -69,6 +77,9 @@ Item {
     signal deleteRequested(int index)
     signal hideRequested(int index)
     signal prefixChosen(string prefix)
+
+    // the view follows by hand: see the view's onCurrentIndexChanged
+    onCurrentIndexChanged: view.currentIndex = list.currentIndex
 
     // a type role at the launcher's own size
     function ts(role) {
@@ -112,24 +123,24 @@ Item {
         switch (kind) {
         case "app":
         case "action":
-            return "Open";
+            return I18n.tr("Open");
         case "window":
-            return "Switch";
+            return I18n.tr("Switch");
         case "power":
-            return "Run";
+            return I18n.tr("Run");
         case "setting":
-            return "Settings";
+            return I18n.tr("Settings");
         case "web":
-            return "Browser";
+            return I18n.tr("Browser");
         case "run":
-            return "Run";
+            return I18n.tr("Run");
         case "runterm":
-            return "Terminal";
+            return I18n.tr("Terminal");
         case "calc":
         case "emoji":
         case "clip":
         case "keybind":
-            return "Copy";
+            return I18n.tr("Copy");
         }
         return "";
     }
@@ -178,7 +189,7 @@ Item {
     function resetSelection() {
         list.currentIndex = list.firstSelectable();
         scrollAnim.stop();
-        view.contentY = 0;
+        view.positionViewAtBeginning();
     }
 
     function ensureSelectable() {
@@ -191,8 +202,14 @@ Item {
         view.forceLayout();
     }
 
+    // the view's bounds, which move with its estimate (see selectionY)
+    function clampScroll(y) {
+        var end = view.originY + view.contentHeight + view.bottomMargin - list.viewport;
+        return Math.max(view.originY, Math.min(end, y));
+    }
+
     function scrollToCurrent() {
-        var top = list.rowY(list.currentIndex);
+        var top = list.selectionY;
         var bottom = top + list.rowHeight(list.currentIndex);
         var cur = scrollAnim.running ? scrollAnim.to : view.contentY;
         var target = cur;
@@ -202,11 +219,12 @@ Item {
             target = bottom - list.viewport;
         else
             return ;
-        target = Math.max(0, Math.min(list.maxScroll, target));
+        target = list.clampScroll(target);
         if (Math.abs(target - cur) < 0.5)
             return ;
 
         scrollAnim.stop();
+        scrollAnim.duration = list.pillMs;
         scrollAnim.from = view.contentY;
         scrollAnim.to = target;
         scrollAnim.start();
@@ -252,16 +270,20 @@ Item {
         z: 0
 
         Behavior on slot {
+            enabled: !list.swapping
+
             NumberAnimation {
-                duration: Theme.ms(180)
+                duration: list.pillMs
                 easing.type: Easing.OutCubic
             }
 
         }
 
         Behavior on slotHeight {
+            enabled: !list.swapping
+
             NumberAnimation {
-                duration: Theme.ms(180)
+                duration: list.pillMs
                 easing.type: Easing.OutCubic
             }
 
@@ -278,6 +300,10 @@ Item {
         bottomMargin: list.bottomPad
         model: list.model
         currentIndex: list.currentIndex
+        // rows coming and going above it move the view's own index (a search
+        // dropping the row above put the pill on the next one); the pill reads
+        // currentItem, so the list's index is the one that counts
+        onCurrentIndexChanged: if (view.currentIndex !== list.currentIndex) view.currentIndex = list.currentIndex
         onCountChanged: {
             list.ensureSelectable();
             Qt.callLater(list.relayout);
@@ -302,11 +328,12 @@ Item {
             onWheel: (event) => {
                 event.accepted = true;
                 var base = scrollAnim.running ? scrollAnim.to : view.contentY;
-                var target = Math.max(0, Math.min(list.maxScroll, base - (event.angleDelta.y / 120) * 60));
+                var target = list.clampScroll(base - (event.angleDelta.y / 120) * 60);
                 if (target === base)
                     return ;
 
                 scrollAnim.stop();
+                scrollAnim.duration = Theme.ms(220);
                 scrollAnim.from = view.contentY;
                 scrollAnim.to = target;
                 scrollAnim.start();
@@ -491,7 +518,7 @@ Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         role: "labelSmall"
                         size: list.ts("labelSmall")
-                        text: "Return"
+                        text: I18n.tr("Return")
                         color: list.mix(Theme.subtextDim, Theme.alpha(Theme.fgPrimaryContainer, 0.7), rowItem.lit)
                     }
 
@@ -933,16 +960,16 @@ Item {
             Repeater {
                 model: [{
                     "prefix": ">",
-                    "label": "Commands"
+                    "label": I18n.tr("Commands")
                 }, {
                     "prefix": "?",
-                    "label": "Web"
+                    "label": I18n.tr("Web")
                 }, {
                     "prefix": "$",
-                    "label": "Run"
+                    "label": I18n.tr("Run")
                 }, {
                     "prefix": ":",
-                    "label": "Emoji"
+                    "label": I18n.tr("Emoji")
                 }]
 
                 Item {

@@ -20,6 +20,18 @@ Singleton {
     property bool leaving: false
     // glance shows the day; focus shows the field. typing crosses over
     property bool focused: false
+    // settings' preview draws the lock without locking anything. while one is
+    // up, the clock ticks and the glance data is read as if locked
+    property int previews: 0
+    readonly property bool live: root.locked || root.previews > 0
+
+    function holdPreview() {
+        root.previews += 1;
+    }
+
+    function releasePreview() {
+        root.previews = Math.max(0, root.previews - 1);
+    }
     // ── surfaces ───────────────────────────────────────────────────────────
     // solid m3 containers, so a busy wallpaper never reads through a card
     readonly property color card: Theme.surfaceContainer
@@ -29,7 +41,7 @@ Singleton {
     // ── who is being asked ─────────────────────────────────────────────────
     // read lazily: touching Users spawns its probe, and nothing wants that
     // at shell start — only once a lock is actually up
-    readonly property var account: root.locked ? Users.me : null
+    readonly property var account: root.live ? Users.me : null
     readonly property string userName: root.account ? root.account.name : (Quickshell.env("USER") || "")
     readonly property string displayName: root.account ? Users.displayName(root.account) : root.userName
     readonly property string initials: root.account ? Users.initials(root.account) : (root.userName !== "" ? root.userName.substring(0, 2).toUpperCase() : "?")
@@ -94,34 +106,34 @@ Singleton {
     }
     readonly property string statusText: {
         if (root.granted)
-            return "Welcome back";
+            return I18n.tr("Welcome back");
 
         if (root.lockedOut)
-            return "Too many attempts — try again in " + root.humanSecs(root.lockoutLeft);
+            return I18n.tr("Too many attempts — try again in %1", root.humanSecs(root.lockoutLeft));
 
         if (root.phase === "checking")
-            return "Checking…";
+            return I18n.tr("Checking…");
 
         if (root.phase === "error")
-            return root.pamText !== "" ? root.pamText : "Authentication is unavailable right now";
+            return root.pamText !== "" ? root.pamText : I18n.tr("Authentication is unavailable right now");
 
         if (root.phase === "failed") {
             if (root.pamText !== "")
                 return root.pamText;
 
             if (root.triesLeft === 1)
-                return "Incorrect password — one try left";
+                return I18n.tr("Incorrect password — one try left");
 
             if (root.triesLeft > 1)
-                return "Incorrect password — " + root.triesLeft + " tries left";
+                return I18n.tr("Incorrect password — %1 tries left", root.triesLeft);
 
-            return "Incorrect password";
+            return I18n.tr("Incorrect password");
         }
         if (root.phase === "prompting" && root.prompt !== "")
             return root.prompt;
 
         if (root.fingerOn)
-            return root.fingerFailed && root.fingerText !== "" ? root.fingerText : "Touch the fingerprint sensor or type your password";
+            return root.fingerFailed && root.fingerText !== "" ? root.fingerText : I18n.tr("Touch the fingerprint sensor or type your password");
 
         return "";
     }
@@ -131,7 +143,7 @@ Singleton {
             return Math.round(s / 60) + " minutes";
 
         if (s > 45)
-            return "a minute";
+            return I18n.tr("a minute");
 
         return Math.max(1, s) + " seconds";
     }
@@ -155,6 +167,7 @@ Singleton {
         root.reset();
         root.leaving = false;
         root.focused = false;
+        root.keysOpen = false;
         root.lockedAt = Date.now();
         root.locked = true;
         Users.probe();
@@ -181,6 +194,11 @@ Singleton {
         id: settleWait
 
         onTriggered: {
+            // switched off in settings: no photograph, the lock simply arrives
+            if (!Prefs.lockDive) {
+                root.armed(true);
+                return ;
+            }
             var names = [];
             for (var i = 0; i < Quickshell.screens.length; i++)
                 names.push(Quickshell.screens[i].name);
@@ -333,6 +351,49 @@ Singleton {
         idleBack.restart();
     }
 
+    // the shell's floating keyboard, drawn on the lock (lucidlock/parts/
+    // OnScreenKeys.qml): opened by its chip or a finger on the field, gone
+    // again with the focus. it opens at the size and tab the desktop's has
+    property bool keysOpen: false
+    property real keysSize: 0
+    property string keysLayer: "letters"
+
+    onFocusedChanged: {
+        if (!root.focused)
+            root.keysOpen = false;
+
+    }
+
+    function openKeys() {
+        if (!root.keysOpen) {
+            keysState.reload();
+            try {
+                var s = JSON.parse(keysState.text());
+                root.keysSize = Number(s.keySize) || 0;
+                root.keysLayer = s.keyLayer === "function" ? "function" : "letters";
+            } catch (e) {
+            }
+        }
+        root.keysOpen = true;
+        root.engage();
+    }
+
+    // read only: the lock never moves or resizes the desktop's keyboard
+    FileView {
+        id: keysState
+
+        path: Qt.resolvedUrl("lucidkeys/state.json")
+        blockLoading: true
+        printErrors: false
+    }
+
+    function toggleKeys() {
+        if (root.keysOpen)
+            root.keysOpen = false;
+        else
+            root.openKeys();
+    }
+
     function disengage() {
         root.focused = false;
         idleBack.stop();
@@ -427,13 +488,13 @@ Singleton {
             if (result === PamResult.Success)
                 root.grant();
             else if (result === PamResult.MaxTries)
-                root.fail("Too many attempts — the account is locked");
+                root.fail(I18n.tr("Too many attempts — the account is locked"));
             else if (result === PamResult.Error)
-                root.error("PAM could not complete the check");
+                root.error(I18n.tr("PAM could not complete the check"));
             else
                 root.fail(root.pamText);
         }
-        onError: (e) => root.error(PamError.toString(e) === "StartFailed" ? "PAM refused to start a session" : "PAM failed: " + PamError.toString(e))
+        onError: (e) => root.error(PamError.toString(e) === "StartFailed" ? I18n.tr("PAM refused to start a session") : I18n.tr("PAM failed: %1", PamError.toString(e)))
     }
 
     function error(text) {
@@ -521,7 +582,7 @@ Singleton {
         interval: 20000
         onTriggered: {
             pam.abort();
-            root.error("The check timed out");
+            root.error(I18n.tr("The check timed out"));
         }
     }
 
@@ -529,8 +590,12 @@ Singleton {
     Timer {
         id: idleBack
 
-        interval: 25000
+        // 0 in settings keeps the field up until it is dismissed
+        interval: Math.max(1, Prefs.lockIdleBack) * 1000
         onTriggered: {
+            if (Prefs.lockIdleBack <= 0)
+                return ;
+
             if (root.locked && !root.busy && root.phase !== "prompting")
                 root.focused = false;
 
@@ -607,6 +672,13 @@ Singleton {
         onTriggered: kbProc.running = true
     }
 
+    // the layout shows in the status widget at rest too, so read it once on arrival
+    onLiveChanged: {
+        if (root.live)
+            kbProc.running = true;
+
+    }
+
     Process {
         id: kbProc
 
@@ -677,7 +749,7 @@ Singleton {
     readonly property string netGlyph: root.ethernet ? "ethernet" : (root.wifiUp ? "wifi" : "wifiOff")
     readonly property string netLabel: {
         if (root.ethernet)
-            return "Ethernet";
+            return I18n.tr("Ethernet");
 
         if (root.wifiUp && root.activeNetwork)
             return root.activeNetwork.name;
@@ -685,7 +757,7 @@ Singleton {
         if (root.wifiUp)
             return "Wi-Fi";
 
-        return "Offline";
+        return I18n.tr("Offline");
     }
 
     function refreshNetwork() {
@@ -704,7 +776,7 @@ Singleton {
     }
 
     Timer {
-        running: root.locked
+        running: root.live
         interval: 5000
         repeat: true
         triggeredOnStart: true
@@ -718,18 +790,18 @@ Singleton {
     }) : []
     readonly property string btLabel: {
         if (!root.btAdapter)
-            return "No adapter";
+            return I18n.tr("No adapter");
 
         if (!root.btOn)
-            return "Bluetooth off";
+            return I18n.tr("Bluetooth off");
 
         if (root.btDevices.length === 1)
             return root.btDevices[0].name;
 
         if (root.btDevices.length > 1)
-            return root.btDevices.length + " devices";
+            return I18n.tr("%1 devices", root.btDevices.length);
 
-        return "Bluetooth on";
+        return I18n.tr("Bluetooth on");
     }
 
     // ── the day ────────────────────────────────────────────────────────────
@@ -737,7 +809,7 @@ Singleton {
     property int tick: 0
 
     Timer {
-        running: root.locked
+        running: root.live
         interval: 1000
         repeat: true
         triggeredOnStart: true
@@ -757,22 +829,110 @@ Singleton {
     readonly property string hourText: root.timeText.split(":")[0]
     readonly property string minuteText: root.timeText.split(":")[1]
     readonly property string meridiem: Prefs.clock24h ? "" : (root.now.getHours() < 12 ? "AM" : "PM")
-    readonly property string dateText: root.now.toLocaleDateString(Qt.locale(), "dddd, d MMMM")
+    readonly property string dateText: root.now.toLocaleDateString(I18n.locale, "dddd, d MMMM")
     readonly property string greeting: {
         var h = root.now.getHours();
         if (h < 5)
-            return "Still up?";
+            return I18n.tr("Still up?");
 
         if (h < 12)
-            return "Good morning";
+            return I18n.tr("Good morning");
 
         if (h < 18)
-            return "Good afternoon";
+            return I18n.tr("Good afternoon");
 
         if (h < 22)
-            return "Good evening";
+            return I18n.tr("Good evening");
 
-        return "Good night";
+        return I18n.tr("Good night");
+    }
+
+    // ── what the shared parts read (lucidlock/parts) ──────────────────────
+    // the login screen's Lock offers the same names, filled its own way
+    readonly property string lockedWord: I18n.tr("Locked")
+    // the lock's parts are drawn by the login screen too, which has no
+    // catalogues: they ask the lock they are handed for their words
+    readonly property var locale: I18n.locale
+
+    function tr(text, ...args) {
+        return I18n.tr(text, ...args); // i18n-dynamic
+    }
+
+    readonly property var weather: {
+        var r = WeatherSource.report;
+        if (!r)
+            return ({
+                "ok": false
+            });
+
+        var today = r.days && r.days.length > 0 ? r.days[0] : null;
+        return {
+            "ok": true,
+            "kind": WeatherSource.kindFor(r.code, r.isDay === false),
+            "temp": Units.deg(r.tempC, r.tempF),
+            "desc": WeatherSource.descFor(r.code),
+            "hi": today ? Units.deg(today.maxC, today.maxF) : "",
+            "lo": today ? Units.deg(today.minC, today.minF) : "",
+            "feels": Units.deg(r.feelsC, r.feelsF),
+            "at": ""
+        };
+    }
+    // the battery symbol that matches the level, in eighths like the bar's
+    readonly property string batteryGlyph: {
+        if (root.charging)
+            return "battery_charging_full";
+
+        const steps = ["battery_0_bar", "battery_1_bar", "battery_2_bar", "battery_3_bar", "battery_4_bar", "battery_5_bar", "battery_6_bar", "battery_full"];
+        return steps[Math.max(0, Math.min(7, Math.floor(root.batteryPercent / 100 * 8)))];
+    }
+    // {key, glyph, label, short, tone, interactive}; tone is a role the part resolves
+    readonly property var statusItems: {
+        var out = [];
+        if (root.hasBattery)
+            out.push({
+                "key": "battery",
+                "glyph": root.batteryGlyph,
+                "label": root.batteryPercent + "%",
+                "short": root.batteryPercent + "%",
+                "tone": root.batteryLow ? "error" : (root.charging ? "success" : "normal")
+            });
+
+        out.push({
+            "key": "network",
+            "glyph": root.netGlyph,
+            "label": root.netLabel,
+            "tone": (root.ethernet || root.wifiUp) ? "accent" : "dim"
+        });
+        if (root.btAdapter)
+            out.push({
+                "key": "bluetooth",
+                "glyph": root.btOn ? "bluetooth" : "bluetoothOff",
+                "label": root.btLabel,
+                "tone": root.btDevices.length > 0 ? "accent" : "dim"
+            });
+
+        if (Notifs.dnd)
+            out.push({
+                "key": "dnd",
+                "glyph": "bellOff",
+                "label": I18n.tr("Do not disturb"),
+                "tone": "warning"
+            });
+
+        if (root.layoutShort !== "")
+            out.push({
+                "key": "keyboard",
+                "glyph": "keyboard",
+                "label": root.layoutShort,
+                "short": root.layoutShort,
+                "tone": "dim"
+            });
+
+        return out;
+    }
+
+    // nothing on the lock's status is a button
+    function activateStatus(key) {
     }
 
     // ── wallpaper ──────────────────────────────────────────────────────────
@@ -794,19 +954,19 @@ Singleton {
     readonly property var powerActions: [
         {
             "id": "suspend",
-            "label": "Sleep",
+            "label": I18n.tr("Sleep"),
             "glyph": "suspend",
             "confirm": false
         },
         {
             "id": "hibernate",
-            "label": "Hibernate",
+            "label": I18n.tr("Hibernate"),
             "glyph": "hibernate",
             "confirm": false
         },
         {
             "id": "logout",
-            "label": "Log out",
+            "label": I18n.tr("Log out"),
             "glyph": "logout",
             "confirm": true
         },

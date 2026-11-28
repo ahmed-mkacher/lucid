@@ -46,11 +46,30 @@ PanelWindow {
     visible: (hud.counting || (hud.running && !Capture.hidden)) && Monitors.surfacesUp
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Overlay
+    // a moment on the top layer and back puts the controls last in the overlay
+    // layer's stack, so a recording's stop stays reachable over the lock
+    // screen's style editor opened after it
+    WlrLayershell.layer: restack.running ? WlrLayer.Top : WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     WlrLayershell.namespace: "lucid-shot-rec"
     mask: hud.counting ? countRegion : pillRegion
     BackgroundEffect.blurRegion: Theme.blurAmount > 0 && hud.running && !Capture.hidden ? pillBlur : null
+    Connections {
+        function onEditorSettledChanged() {
+            if (LockStyle.editorSettled && hud.visible)
+                restack.restart();
+
+        }
+
+        target: LockStyle
+    }
+
+    Timer {
+        id: restack
+
+        interval: 80
+    }
+
     onRunningChanged: {
         if (!hud.running) {
             hud.dragX = -1;
@@ -120,7 +139,7 @@ PanelWindow {
         value: Capture.countdown
         fill: Theme.primary
         ink: Theme.fgPrimary
-        caption: "Recording starts  ·  click to cancel"
+        caption: I18n.tr("Recording starts  ·  click to cancel")
         x: Math.round((hud.area ? hud.area.x + hud.area.w / 2 : hud.width / 2) - width / 2)
         y: Math.round((hud.area ? hud.area.y + hud.area.h / 2 : hud.height / 2) - Theme.dp(88))
         onTapped: Capture.cancel()

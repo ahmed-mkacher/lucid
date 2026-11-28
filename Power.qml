@@ -11,9 +11,11 @@ Singleton {
     id: root
 
     readonly property var actions: [
-        { "id": "lock", "label": "Lock", "icon": "lock" },
-        { "id": "suspend", "label": "Sleep", "icon": "bedtime" },
-        { "id": "logout", "label": "Log out", "icon": "logout" },
+        { "id": "lock", "label": I18n.tr("Lock"), "icon": "lock" },
+        { "id": "suspend", "label": I18n.tr("Sleep"), "icon": "bedtime" },
+        { "id": "logout", "label": I18n.tr("Log out"), "icon": "logout" },
+        // ponytail: kept the user's "Reboot"/"Power off" wording — the catalogs
+        // key off upstream's "Restart"/"Shut down", so these stay untranslated
         { "id": "reboot", "label": "Reboot", "icon": "restart_alt" },
         { "id": "shutdown", "label": "Power off", "icon": "power_settings_new" }
     ]
@@ -50,22 +52,22 @@ Singleton {
 
     function name(p) {
         if (p === PowerProfile.Performance)
-            return "Performance";
+            return I18n.tr("Performance");
 
         if (p === PowerProfile.PowerSaver)
-            return "Power saver";
+            return I18n.tr("Power saver");
 
-        return "Balanced";
+        return I18n.tr("Balanced");
     }
 
     function description(p) {
         if (p === PowerProfile.Performance)
-            return "Full speed, for more heat and less battery";
+            return I18n.tr("Full speed, for more heat and less battery");
 
         if (p === PowerProfile.PowerSaver)
-            return "Cooler and quieter, and the battery lasts longer";
+            return I18n.tr("Cooler and quieter, and the battery lasts longer");
 
-        return "Speed and battery life kept in step";
+        return I18n.tr("Speed and battery life kept in step");
     }
 
     // a bolt, a leaf and a gauge, as material symbol names
@@ -81,12 +83,12 @@ Singleton {
 
     function degradationText(reason) {
         if (reason === "lap-detected")
-            return "Performance is held back while the laptop sits on a lap.";
+            return I18n.tr("Performance is held back while the laptop sits on a lap.");
 
         if (reason === "high-operating-temperature")
-            return "Performance is held back until the machine cools down.";
+            return I18n.tr("Performance is held back until the machine cools down.");
 
-        return "Performance is held back (" + reason + ").";
+        return I18n.tr("Performance is held back (%1).", reason);
     }
 
     function set(p) {

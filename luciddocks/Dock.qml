@@ -875,15 +875,25 @@ PanelWindow {
     }
 
     readonly property string mode: dockWindow.modeFor(dockWindow.rawQuery)
+    // the mode the panel is showing. it trails `mode` while the face fades the
+    // old one out, so the panel takes the new size along with the new rows
+    readonly property string shownMode: launcherLoader.item ? launcherLoader.item.displayMode : dockWindow.mode
+    readonly property bool shownPicker: dockWindow.shownMode === "wallpaper" || dockWindow.shownMode === "live"
     // pictures and videos share the picker: one tab each
     readonly property bool pickerMode: dockWindow.mode === "wallpaper" || dockWindow.mode === "live"
-    readonly property var pickerModel: dockWindow.pickerModelFor(dockWindow.mode)
+    // the cards on show: Pictures and Live trade theirs at the swap too
+    readonly property var pickerModel: dockWindow.pickerModelFor(dockWindow.shownMode)
     readonly property string filterQuery: dockWindow.queryFor(dockWindow.rawQuery)
 
     onRawQueryChanged: {
         // a new query never inherits an armed restart
         powerDisarm.stop();
         dockWindow.armedPower = "";
+        // another mode's rows wait for the face to fade the old ones out; it
+        // calls back on swapped(), and that rebuild reads the query as it is then
+        if (launcherLoader.item && launcherLoader.item.holdFor(dockWindow.modeFor(dockWindow.rawQuery)))
+            return ;
+
         dockWindow.rebuildResults();
         // the face already reset itself, but against the pre-rebuild rows
         if (launcherLoader.item)
@@ -895,8 +905,11 @@ PanelWindow {
         if (dockWindow.mode === "wallpaper" || dockWindow.mode === "live") {
             // the cards outlive the menu, so the strip is on the current picture
             // from the first frame rather than once the rescan lands; on the
-            // other tab (Pictures while a video plays) it starts at the first
-            dockWindow.syncStripToCurrent(true);
+            // other tab (Pictures while a video plays) it starts at the first.
+            // while the face fades the old mode out, that waits for the swap
+            if (!launcherLoader.item || !launcherLoader.item.holdFor(dockWindow.mode))
+                dockWindow.syncStripToCurrent(true);
+
             wallpaperScanner.scan();
         }
         if (dockWindow.mode === "clipboard")
@@ -906,33 +919,33 @@ PanelWindow {
 
     readonly property var allCommands: [{
         "id": "wallpaper",
-        "name": "Choose Wallpaper",
-        "desc": "Browse and set a new desktop wallpaper",
+        "name": I18n.tr("Choose Wallpaper"),
+        "desc": I18n.tr("Browse and set a new desktop wallpaper"),
         "glyph": DockIcons.wallpaper
     }, {
         "id": "shuffle",
-        "name": "Shuffle Wallpaper",
-        "desc": "Pick a random wallpaper from this theme's folder",
+        "name": I18n.tr("Shuffle Wallpaper"),
+        "desc": I18n.tr("Pick a random wallpaper from this theme's folder"),
         "glyph": DockIcons.shuffle
     }, {
         "id": "theme",
-        "name": "Switch Theme",
-        "desc": "Change the colour scheme",
+        "name": I18n.tr("Switch Theme"),
+        "desc": I18n.tr("Change the colour scheme"),
         "glyph": DockIcons.palette
     }, {
         "id": "clipboard",
-        "name": "Clipboard History",
-        "desc": "Copy something you copied earlier",
+        "name": I18n.tr("Clipboard History"),
+        "desc": I18n.tr("Copy something you copied earlier"),
         "glyph": DockIcons.clipboard
     }, {
         "id": "power",
-        "name": "Power",
+        "name": I18n.tr("Power"),
         "desc": "Lock, sleep, log out, reboot, power off",
         "glyph": DockIcons.power
     }, {
         "id": "keyboard",
-        "name": "On-Screen Keyboard",
-        "desc": "Type with the pointer when there is no keyboard",
+        "name": I18n.tr("On-Screen Keyboard"),
+        "desc": I18n.tr("Type with the pointer when there is no keyboard"),
         "glyph": DockIcons.keyboard
     }, {
         "id": "calc",
@@ -941,28 +954,28 @@ PanelWindow {
         "glyph": DockIcons.equals
     }, {
         "id": "emoji",
-        "name": "Emoji",
-        "desc": "Type : and a word, Return copies it",
+        "name": I18n.tr("Emoji"),
+        "desc": I18n.tr("Type : and a word, Return copies it"),
         "glyph": "mood"
     }, {
         "id": "run",
-        "name": "Run a Command",
-        "desc": "Type $ and a command line",
+        "name": I18n.tr("Run a Command"),
+        "desc": I18n.tr("Type $ and a command line"),
         "glyph": "terminal_2"
     }, {
         "id": "web",
-        "name": "Search the Web",
-        "desc": "Type ? and what you are looking for",
+        "name": I18n.tr("Search the Web"),
+        "desc": I18n.tr("Type ? and what you are looking for"),
         "glyph": "travel_explore"
     }, {
         "id": "edit",
-        "name": "Edit Desktop",
-        "desc": "Move the bar's modules, restyle the bar and the dock, right on the desktop",
+        "name": I18n.tr("Edit Desktop"),
+        "desc": I18n.tr("Move the bar's modules, restyle the bar and the dock, right on the desktop"),
         "glyph": "edit"
     }, {
         "id": "settings",
-        "name": "Settings",
-        "desc": "Open Lucid's settings",
+        "name": I18n.tr("Settings"),
+        "desc": I18n.tr("Open Lucid's settings"),
         "glyph": DockIcons.settings
     }]
     readonly property var searchEngines: ({
@@ -971,19 +984,19 @@ PanelWindow {
             "url": "https://duckduckgo.com/?q="
         },
         "google": {
-            "name": "Google",
+            "name": I18n.tr("Google"),
             "url": "https://www.google.com/search?q="
         },
         "brave": {
-            "name": "Brave Search",
+            "name": I18n.tr("Brave Search"),
             "url": "https://search.brave.com/search?q="
         },
         "startpage": {
-            "name": "Startpage",
+            "name": I18n.tr("Startpage"),
             "url": "https://www.startpage.com/do/search?q="
         },
         "kagi": {
-            "name": "Kagi",
+            "name": I18n.tr("Kagi"),
             "url": "https://kagi.com/search?q="
         }
     })
@@ -1059,7 +1072,7 @@ PanelWindow {
     }
 
     readonly property real menuWidth: {
-        if (dockWindow.pickerMode) {
+        if (dockWindow.shownPicker) {
             if (dockWindow.wallIsTiles)
                 return Math.min(Math.max(Prefs.launcherPanelWidth, dockWindow.wallTilesWidth + dockWindow.wallKindRailWidth + dockWindow.panelPadding + dockWindow.wallHoverRoom), dockWindow.maxDockWidth - 48);
 
@@ -1070,7 +1083,7 @@ PanelWindow {
         }
 
         // the list plus its preview pane
-        if (dockWindow.mode === "clipboard")
+        if (dockWindow.shownMode === "clipboard")
             return Math.min(Math.round(Prefs.launcherPanelWidth * 1.4), dockWindow.maxDockWidth - 48);
 
         return Math.min(Prefs.launcherPanelWidth, dockWindow.maxDockWidth - 48);
@@ -1083,10 +1096,10 @@ PanelWindow {
     readonly property real menuContentMin: dockWindow.resultsHeight > 0 || !launcherLoader.item ? Theme.dp(70) : Math.max(Theme.dp(70), launcherLoader.item.emptyHeight)
     readonly property real menuHeight: {
         var content;
-        if (dockWindow.pickerMode)
+        if (dockWindow.shownPicker)
             content = dockWindow.wallIsTiles ? dockWindow.wallTilesRows * dockWindow.wallTilesTile + dockWindow.wallTilesChrome : dockWindow.wallHeroH + Theme.dp(70);
         // fixed, so deleting entries doesn't shrink the preview under the cursor
-        else if (dockWindow.mode === "clipboard")
+        else if (dockWindow.shownMode === "clipboard")
             content = dockWindow.menuContentMax;
         else
             content = Math.max(dockWindow.menuContentMin, dockWindow.resultsHeight);
@@ -1203,7 +1216,21 @@ PanelWindow {
     }
 
     function matchScore(app, q) {
-        var n = app.name.toLowerCase();
+        var s = dockWindow.nameScore(app.name, app.search, app.initials, q);
+        // lucid's own apps answer to their name in the shell's language too
+        var shown = OwnApps.shown(app.base, app.name);
+        var desc = OwnApps.shown(app.base, app.desc);
+        if (shown !== app.name || desc !== app.desc) {
+            const initials = shown.split(/[\s\-_]+/).map(function(w) {
+                return w.charAt(0);
+            }).join("").toLowerCase();
+            s = Math.max(s, dockWindow.nameScore(shown, (shown + " " + desc).toLowerCase(), initials, q));
+        }
+        return s;
+    }
+
+    function nameScore(name, search, initials, q) {
+        var n = name.toLowerCase();
         if (n.indexOf(q) === 0)
             return 100;
 
@@ -1214,11 +1241,11 @@ PanelWindow {
         if (n.indexOf(q) !== -1)
             return 80;
 
-        if (app.search.indexOf(q) !== -1)
+        if (search.indexOf(q) !== -1)
             return 50;
 
         // initials: "vsc" finds "Visual Studio Code"
-        if (app.initials.indexOf(q) === 0)
+        if (initials.indexOf(q) === 0)
             return 70;
 
         var i = 0;
@@ -1255,7 +1282,7 @@ PanelWindow {
             if (a.uses !== b.uses)
                 return b.uses - a.uses;
 
-            return a.app.name.toLowerCase() < b.app.name.toLowerCase() ? -1 : 1;
+            return OwnApps.shown(a.app.base, a.app.name).toLowerCase() < OwnApps.shown(b.app.base, b.app.name).toLowerCase() ? -1 : 1;
         });
         return scored;
     }
@@ -1298,6 +1325,17 @@ PanelWindow {
         return out;
     }
 
+    // the rows carry text made when they were built
+    Connections {
+        function onStringsChanged() {
+            if (dockWindow.menuOpen)
+                dockWindow.rebuildResults();
+
+        }
+
+        target: I18n
+    }
+
     onRunningAppNamesChanged: {
         if (dockWindow.menuOpen)
             dockWindow.rebuildResults();
@@ -1305,7 +1343,7 @@ PanelWindow {
     }
 
     function rowForApp(app) {
-        return dockWindow.makeRow("app", "app-" + app.name, app.name, Prefs.launcherAppDescriptions ? (app.desc || "") : "", {
+        return dockWindow.makeRow("app", "app-" + app.name, OwnApps.shown(app.base, app.name), Prefs.launcherAppDescriptions ? OwnApps.shown(app.base, app.desc) : "", {
             "iconName": app.iconName,
             "appSlot": dockWindow.slotOfApp(app),
             "payload": app.command,
@@ -1318,7 +1356,7 @@ PanelWindow {
     }
 
     function urlRow(q) {
-        return dockWindow.makeRow("web", "web-url", "Open " + q, "In your browser", {
+        return dockWindow.makeRow("web", "web-url", I18n.tr("Open %1", q), I18n.tr("In your browser"), {
             "glyph": "open_in_new",
             "payload": /^https?:/.test(q) ? q : "https://" + q
         });
@@ -1326,12 +1364,12 @@ PanelWindow {
 
     function webRow(q, searchOnly) {
         if (dockWindow.looksUrl(q) && !searchOnly)
-            return dockWindow.makeRow("web", "web-url", "Open " + q, "In your browser", {
+            return dockWindow.makeRow("web", "web-url", I18n.tr("Open %1", q), I18n.tr("In your browser"), {
             "glyph": "open_in_new",
             "payload": /^https?:/.test(q) ? q : "https://" + q
         });
 
-        return dockWindow.makeRow("web", "web-search", "Search " + dockWindow.engine.name + " for \u201c" + q + "\u201d", "Opens in your browser", {
+        return dockWindow.makeRow("web", "web-search", I18n.tr("Search %1 for “%2”", dockWindow.engine.name, q), I18n.tr("Opens in your browser"), {
             "glyph": "travel_explore",
             "payload": dockWindow.engine.url + encodeURIComponent(q)
         });
@@ -1341,11 +1379,11 @@ PanelWindow {
     // want a second Return, as on the session screen
     readonly property var powerCommands: Power.actions.map((a) => {
         const more = {
-            "lock": ["Lock the session", "screen", ""],
-            "suspend": ["Sleep, keeping the session in memory", "sleep", ""],
-            "logout": ["End the session", "sign out exit", "log out"],
-            "reboot": ["Reboot the computer", "reboot", "restart"],
-            "shutdown": ["Power the computer off", "shutdown poweroff power off", "shut down"]
+            "lock": [I18n.tr("Lock the session"), "screen", ""],
+            "suspend": [I18n.tr("Sleep, keeping the session in memory"), "sleep", ""],
+            "logout": [I18n.tr("End the session"), I18n.tr("sign out exit"), I18n.tr("log out")],
+            "reboot": [I18n.tr("Reboot the computer"), "reboot", "restart"],
+            "shutdown": [I18n.tr("Power the computer off"), I18n.tr("shutdown poweroff power off"), I18n.tr("shut down")]
         }[a.id] || ["", "", ""];
         return {
             "id": a.id,
@@ -1456,11 +1494,11 @@ PanelWindow {
     }
 
     function rowForWindow(client, app) {
-        var name = app ? app.name : client.class;
+        var name = app ? OwnApps.shown(app.base, app.name) : client.class;
         var ws = client.workspace ? client.workspace.name : "";
         // special workspaces keep their own name, numbered ones read as words
         if (ws !== "" && client.workspace.id > 0)
-            ws = "Workspace " + ws;
+            ws = I18n.tr("Workspace %1", ws);
         else if (ws.indexOf("special:") === 0)
             ws = ws.substring(8);
         return dockWindow.makeRow("window", "win-" + client.address, client.title && client.title !== "" ? client.title : name, ws !== "" ? name + " · " + ws : name, {
@@ -1472,7 +1510,7 @@ PanelWindow {
 
     // nested rows sit under their app, so they drop the icon and the app name
     function rowForAction(app, action, nested) {
-        return dockWindow.makeRow("action", "act-" + app.name + "-" + action.name, action.name, nested ? "" : app.name, {
+        return dockWindow.makeRow("action", "act-" + app.name + "-" + action.name, OwnApps.shown(app.base, action.name), nested ? "" : OwnApps.shown(app.base, app.name), {
             "iconName": nested ? "" : app.iconName,
             "appSlot": nested ? "" : dockWindow.slotOfApp(app),
             "glyph": nested ? "chevron_right" : "",
@@ -1566,9 +1604,10 @@ PanelWindow {
 
                 for (var x = 0; x < host.actions.length; x++) {
                     var act = host.actions[x];
-                    var actScore = dockWindow.textScore(act.name.toLowerCase(), q);
+                    const actShown = OwnApps.shown(host.base, act.name);
+                    var actScore = Math.max(dockWindow.textScore(act.name.toLowerCase(), q), actShown !== act.name ? dockWindow.textScore(actShown.toLowerCase(), q) : -1);
                     // "zen private" finds Zen's New Private Window
-                    if (actScore < 0 && dockWindow.wordsIn((host.name + " " + act.name).toLowerCase(), q))
+                    if (actScore < 0 && (dockWindow.wordsIn((host.name + " " + act.name).toLowerCase(), q) || dockWindow.wordsIn((OwnApps.shown(host.base, host.name) + " " + actShown).toLowerCase(), q)))
                         actScore = 65;
 
                     // below the apps: "new" is mostly a way to find an app
@@ -1677,6 +1716,11 @@ PanelWindow {
     }
 
     function rebuildResults() {
+        // nothing lands under a fade-out (a clipboard refresh, a window opening):
+        // the swap rebuilds once it is out of sight
+        if (launcherLoader.item && launcherLoader.item.holding)
+            return ;
+
         var raw = dockWindow.rawQuery;
         var mode = dockWindow.modeFor(raw);
         var rows = [];
@@ -1685,7 +1729,7 @@ PanelWindow {
             var scored = dockWindow.appRows(q);
             if (q === "") {
                 var rest = scored.slice().sort(function(a, b) {
-                    return a.app.name.toLowerCase() < b.app.name.toLowerCase() ? -1 : 1;
+                    return OwnApps.shown(a.app.base, a.app.name).toLowerCase() < OwnApps.shown(b.app.base, b.app.name).toLowerCase() ? -1 : 1;
                 });
                 var often = Prefs.launcherFrequentFirst ? scored.filter(function(x) {
                     return x.uses > 0;
@@ -1697,9 +1741,9 @@ PanelWindow {
                     often = [];
 
                 if (often.length > 0) {
-                    rows.push(dockWindow.headerRow("Frequent"));
+                    rows.push(dockWindow.headerRow(I18n.tr("Frequent")));
                     for (var f = 0; f < often.length; f++) rows.push(dockWindow.rowForApp(often[f].app));
-                    rows.push(dockWindow.headerRow("All apps"));
+                    rows.push(dockWindow.headerRow(I18n.tr("All apps")));
                 }
                 for (var r = 0; r < rest.length; r++) rows.push(dockWindow.rowForApp(rest[r].app));
             } else {
@@ -1707,7 +1751,7 @@ PanelWindow {
                 var addressUp = rows.length > 0 && rows[0].key === "web-url";
                 var pages = Prefs.launcherSettingsResults ? dockWindow.settingRows(q, 3) : [];
                 if (pages.length > 0) {
-                    rows.push(dockWindow.headerRow("Settings"));
+                    rows.push(dockWindow.headerRow(I18n.tr("Settings")));
                     rows = rows.concat(pages);
                 }
                 if (Prefs.launcherWebRow) {
@@ -1736,7 +1780,7 @@ PanelWindow {
             if (q !== "") {
                 var found = Prefs.launcherSettingsResults ? dockWindow.settingRows(q, 6) : [];
                 if (found.length > 0) {
-                    rows.push(dockWindow.headerRow("Settings"));
+                    rows.push(dockWindow.headerRow(I18n.tr("Settings")));
                     rows = rows.concat(found);
                 }
             }
@@ -1791,20 +1835,20 @@ PanelWindow {
             if (wq !== "")
                 rows.push(dockWindow.webRow(wq));
             else
-                rows.push(dockWindow.headerRow("Type what to search " + dockWindow.engine.name + " for"));
+                rows.push(dockWindow.headerRow(I18n.tr("Type what to search %1 for", dockWindow.engine.name)));
         } else if (mode === "run") {
             var line = dockWindow.queryFor(raw);
             if (line !== "") {
-                rows.push(dockWindow.makeRow("run", "run-bg", "Run  " + line, "In the background", {
+                rows.push(dockWindow.makeRow("run", "run-bg", I18n.tr("Run  %1", line), I18n.tr("In the background"), {
                     "glyph": "play_arrow",
                     "payload": line
                 }));
-                rows.push(dockWindow.makeRow("runterm", "run-term", "Run in a terminal", "Keeps the window open to read the output", {
+                rows.push(dockWindow.makeRow("runterm", "run-term", I18n.tr("Run in a terminal"), I18n.tr("Keeps the window open to read the output"), {
                     "glyph": "terminal_2",
                     "payload": line
                 }));
             } else {
-                rows.push(dockWindow.headerRow("Type a command line to run"));
+                rows.push(dockWindow.headerRow(I18n.tr("Type a command line to run")));
             }
         } else if (mode === "emoji") {
             dockWindow.emojiWanted = true;
@@ -1890,7 +1934,7 @@ PanelWindow {
 
         var app = null;
         for (var i = 0; i < dockWindow.scannedApps.length; i++) {
-            if (dockWindow.scannedApps[i].name === row.title) {
+            if ("app-" + dockWindow.scannedApps[i].name === row.key) {
                 app = dockWindow.scannedApps[i];
                 break;
             }
@@ -1907,7 +1951,8 @@ PanelWindow {
 
         if (row.kind === "app") {
             Quickshell.execDetached(["sh", "-c", row.payload]);
-            dockWindow.recordLaunch(row.title);
+            // counted by the English name: the title may be a translation
+            dockWindow.recordLaunch(row.key.substring(4));
             dockWindow.menuOpen = false;
         } else if (row.kind === "setting") {
             dockWindow.menuOpen = false;
@@ -2159,6 +2204,12 @@ PanelWindow {
         Quickshell.execDetached(["qs", "ipc", "call", "session", "open"]);
     }
 
+    // the two built-in pins are stored under their English names and shown in
+    // the shell's language, so a language change never rewrites the pins
+    function builtinName(key) {
+        return key === "files" ? "Files" : (key === "terminal" ? "Terminal" : "");
+    }
+
     function loadAppsFromDisk() {
         var apps = null;
         try {
@@ -2181,7 +2232,7 @@ PanelWindow {
                 "iconName": a.iconName,
                 "command": a.command,
                 "appId": a.appId,
-                "displayName": a.name || a.appId || a.appKey,
+                "displayName": dockWindow.builtinName(a.appKey) || a.name || a.appId || a.appKey,
                 "justAdded": false
             });
         }
@@ -2551,7 +2602,7 @@ PanelWindow {
                     "iconName": a.iconName,
                     "command": a.command,
                     "appId": a.appId,
-                    "displayName": a.name || a.appId || a.appKey,
+                    "displayName": dockWindow.builtinName(a.appKey) || a.name || a.appId || a.appKey,
                     "justAdded": false
                 });
             }
@@ -2588,7 +2639,7 @@ PanelWindow {
                 return "usage: hide <desktop-file-id>";
 
             Prefs.setLauncherHidden(id, true);
-            return "hidden: " + id;
+            return I18n.tr("hidden: %1", id);
         }
 
         function unhide(id: string): string {
@@ -2596,7 +2647,7 @@ PanelWindow {
                 return "usage: unhide <desktop-file-id>";
 
             Prefs.setLauncherHidden(id, false);
-            return "shown: " + id;
+            return I18n.tr("shown: %1", id);
         }
 
         function hidden(): string {
@@ -2918,19 +2969,21 @@ PanelWindow {
 
             // last-resort fallback only — the installer writes pinned.json from
             // what is actually installed. keep this generic: no absolute paths,
-            // nothing that is not on a stock system.
+            // nothing that is not on a stock system. no I18n here either: a
+            // default that reads anything is a binding, and a language change
+            // would re-run it and save these two over the pins
             property var pinnedApps: [{
                 "appKey": "files",
                 "iconName": "system-file-manager",
                 "command": "xdg-open " + Quickshell.env("HOME"),
                 "appId": "files",
-                "name": "Files"
+                "name": "Files" // i18n-skip: DockItem shows it translated
             }, {
                 "appKey": "terminal",
                 "iconName": "utilities-terminal",
                 "command": "xdg-terminal-exec",
                 "appId": "terminal",
-                "name": "Terminal"
+                "name": "Terminal" // i18n-skip: DockItem shows it translated
             }]
         }
 
@@ -3582,7 +3635,7 @@ PanelWindow {
                 DockItem {
                     id: launcherItem
 
-                    displayName: "Launcher"
+                    displayName: I18n.tr("Launcher")
                     isToggle: true
                     pointerInside: dockWindow.pointerOnDock
                     toggleActive: dockWindow.menuInDock
@@ -3772,6 +3825,17 @@ PanelWindow {
                 }
                 onDeleteRequested: (index) => dockWindow.deleteResult(index)
                 onHideRequested: (index) => dockWindow.hideResult(index)
+                onSwapped: {
+                    dockWindow.rebuildResults();
+                    launcherLoader.item.resetSelection();
+                    // the picker's cards came in with the swap: centre them now, and
+                    // keep that from reading as a scrub that previews a picture
+                    if (dockWindow.shownPicker) {
+                        dockWindow.syncStripToCurrent(true);
+                        dockWindow.wallpaperArmed = false;
+                        wallpaperArmTimer.restart();
+                    }
+                }
                 onClearRequested: Clip.wipe()
                 onWallpaperPreviewed: (path) => dockWindow.requestWallpaper(path)
                 onWallpaperChosen: (path) => {
@@ -3868,7 +3932,7 @@ PanelWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: Theme.dp(8)
-            text: "dock surface headroom - " + Math.round(parent.width) + " x " + Math.round(parent.height) + " transparent" + (dockWindow.dragging ? " (INPUT LIVE: dragging)" : ", input masked out")
+            text: I18n.tr("dock surface headroom - %1 x %2 transparent", Math.round(parent.width), Math.round(parent.height)) + (dockWindow.dragging ? I18n.tr(" (INPUT LIVE: dragging)") : I18n.tr(", input masked out"))
             color: "#cc80d8ff"
             font.pixelSize: Theme.dp(12)
             font.variableAxes: Theme.axes(12, 420, 0)

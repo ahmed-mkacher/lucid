@@ -276,18 +276,44 @@ FocusScope {
     readonly property Item dragSource: dragProxy
     property string dragList: ""
     property url dragImage
+    // the grab behind dragImage, kept so its url holds for the whole drag
+    property var dragGrab: null
+    property bool dragStarting: false
 
-    function startDrag(uris, image) {
-        if (dragProxy.Drag.active)
+    // the picture is the pane's own copy of the glyph, never the cell's: qt
+    // finishes a grab on its render thread, and a cell freed mid-grab (a
+    // double-click opens its folder at once) crashed lumen (issue #128)
+    function startDrag(uris, face, held) {
+        if (dragProxy.Drag.active || pane.dragStarting)
             return ;
 
+        pane.dragStarting = true;
         pane.dragList = uris;
+        dragFace.size = face.size;
+        dragFace.slot = face.slot;
+        dragFace.icon = face.icon;
+        dragFace.thumb = face.thumb;
+        dragFace.kind = face.kind;
+        dragFace.legacy = face.legacy;
+        var asked = dragFace.grabToImage(function(r) {
+            pane.dragGrab = r;
+            pane.liftDrag(r.url, held);
+        });
+        if (!asked)
+            pane.liftDrag("", held);
+
+    }
+
+    function liftDrag(image, held) {
         pane.dragImage = image;
         pane.app.dragImage = image;
-        // from the event loop, not inside the cell's own handler: a drag runs a
-        // loop of its own until the drop, and the cell may be gone before then
+        // from the event loop, not inside a handler: a drag runs a loop of its
+        // own until the drop. let go before the picture came, there is no drag
         Qt.callLater(function() {
-            dragProxy.Drag.active = true;
+            pane.dragStarting = false;
+            if (held && held.pressed === true)
+                dragProxy.Drag.active = true;
+
         });
     }
 
@@ -501,6 +527,20 @@ FocusScope {
             break;
         }
         event.accepted = true;
+    }
+
+    // what a drag's picture is drawn from, clipped out of sight
+    Item {
+        width: 0
+        height: 0
+        clip: true
+
+        FileGlyph {
+            id: dragFace
+
+            still: true
+        }
+
     }
 
     Item {
@@ -731,19 +771,19 @@ FocusScope {
             Repeater {
                 model: [{
                     "key": "name",
-                    "label": "Name",
+                    "label": I18n.tr("Name"),
                     "w": heads.width - pane.colSize - pane.colDate - pane.colType - 3 * heads.spacing
                 }, {
                     "key": "size",
-                    "label": "Size",
+                    "label": I18n.tr("Size"),
                     "w": pane.colSize
                 }, {
                     "key": pane.tab && pane.tab.isTrash ? "deleted" : "modified",
-                    "label": pane.tab && pane.tab.isTrash ? "Deleted" : "Modified",
+                    "label": pane.tab && pane.tab.isTrash ? I18n.tr("Deleted") : I18n.tr("Modified"),
                     "w": pane.colDate
                 }, {
                     "key": "type",
-                    "label": pane.tab && pane.tab.isTrash ? "From" : pane.tab && pane.tab.searching ? "Where" : "Type",
+                    "label": pane.tab && pane.tab.isTrash ? I18n.tr("From") : pane.tab && pane.tab.searching ? I18n.tr("Where") : I18n.tr("Type"),
                     "w": pane.colType
                 }]
 
@@ -930,7 +970,7 @@ FocusScope {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
             role: "titleMedium"
-            text: !pane.tab ? "" : pane.tab.locked ? (pane.tab.lockedOwner !== "" ? "This folder belongs to " + pane.tab.lockedOwner : "You can't open this folder") : pane.tab.connectUri !== "" ? "This share isn't connected" : pane.tab.error !== "" ? "This folder can't be opened" : pane.tab.isNetwork ? "No computers found nearby" : pane.tab.searching ? "Nothing matches “" + pane.tab.searchQuery + "”" : pane.tab.filter !== "" ? "Nothing here matches “" + pane.tab.filter + "”" : pane.tab.isTrash ? "Trash is empty" : pane.tab.isRecent ? "No recent files" : "This folder is empty"
+            text: !pane.tab ? "" : pane.tab.locked ? (pane.tab.lockedOwner !== "" ? I18n.tr("This folder belongs to %1", pane.tab.lockedOwner) : I18n.tr("You can't open this folder")) : pane.tab.connectUri !== "" ? I18n.tr("This share isn't connected") : pane.tab.error !== "" ? I18n.tr("This folder can't be opened") : pane.tab.isNetwork ? I18n.tr("No computers found nearby") : pane.tab.searching ? I18n.tr("Nothing matches “%1”", pane.tab.searchQuery) : pane.tab.filter !== "" ? I18n.tr("Nothing here matches “%1”", pane.tab.filter) : pane.tab.isTrash ? I18n.tr("Trash is empty") : pane.tab.isRecent ? I18n.tr("No recent files") : I18n.tr("This folder is empty")
             color: Theme.text
             wrapMode: Text.Wrap
         }
@@ -940,7 +980,7 @@ FocusScope {
             horizontalAlignment: Text.AlignHCenter
             role: "bodySmall"
             visible: text !== ""
-            text: !pane.tab ? "" : pane.tab.error !== "" ? pane.tab.error : pane.tab.isNetwork ? (pane.app.canDiscover ? "Computers sharing folders show up here as they're found." : "Finding them needs gvfs-dnssd with Avahi running, or gvfs-wsdd for Windows computers.") : pane.tab.searching ? "Searched every folder below " + pane.app.titleFor(pane.tab.path) + "." : pane.tab.isSpecial || pane.tab.filter !== "" ? "" : "Drop files here, or right-click to make something."
+            text: !pane.tab ? "" : pane.tab.error !== "" ? pane.tab.error : pane.tab.isNetwork ? (pane.app.canDiscover ? I18n.tr("Computers sharing folders show up here as they're found.") : I18n.tr("Finding them needs gvfs-dnssd with Avahi running, or gvfs-wsdd for Windows computers.")) : pane.tab.searching ? I18n.tr("Searched every folder below %1.", pane.app.titleFor(pane.tab.path)) : pane.tab.isSpecial || pane.tab.filter !== "" ? "" : I18n.tr("Drop files here, or right-click to make something.")
             color: Theme.subtext
             wrapMode: Text.Wrap
         }
@@ -950,7 +990,7 @@ FocusScope {
             visible: pane.tab !== null && pane.tab.connectUri !== ""
             variant: "tonal"
             icon: pane.tab && pane.tab.locked ? "lock_open" : "login"
-            text: pane.tab && pane.tab.locked ? "Unlock" : "Connect"
+            text: pane.tab && pane.tab.locked ? I18n.tr("Unlock") : I18n.tr("Connect")
             onClicked: pane.win.reconnect(pane.tab)
         }
 
@@ -970,7 +1010,7 @@ FocusScope {
         anchors.horizontalCenter: parent.horizontalCenter
         visible: waiting.visible && pane.tab.connecting
         role: "bodyMedium"
-        text: !pane.tab ? "" : pane.tab.locked ? "Waiting for the password…" : "Connecting to " + pane.app.hostOf(pane.tab.connectUri || pane.tab.path) + "…"
+        text: !pane.tab ? "" : pane.tab.locked ? I18n.tr("Waiting for the password…") : I18n.tr("Connecting to %1…", pane.app.hostOf(pane.tab.connectUri || pane.tab.path))
         color: Theme.subtext
     }
 

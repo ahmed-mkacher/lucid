@@ -68,6 +68,8 @@ ShellRoot {
         void Agenda.tick;
         void Alarms.tick;
         void ClockLink.peerCount;
+        // sends this account's lock layout to the login screen once settled
+        void LockStyle.preset;
         void Zones.offsets;
         void Capture.state;
         void NightLight.active;
@@ -101,9 +103,9 @@ ShellRoot {
 
         const where = String(entry.file).replace(Quickshell.env("HOME"), "~");
         if (entry.kind === "video")
-            Quickshell.execDetached(["notify-send", "-a", "LucidShot", "-i", "media-record", "Recording saved", where]);
+            Quickshell.execDetached(["notify-send", "-a", "LucidShot", "-i", "media-record", I18n.tr("Recording saved"), where]);
         else
-            Quickshell.execDetached(["sh", "-c", "a=$(notify-send -a LucidShot -i \"$1\" -A 'edit=Mark up' -A 'open=Open' --wait \"$2\" \"$3\"); case \"$a\" in edit) qs ipc call snap edit \"$1\" ;; open) xdg-open \"$1\" ;; esac; true", "sh", entry.file, entry.temp ? "Screenshot copied" : "Screenshot saved", entry.temp ? "It is on the clipboard only" : where]);
+            Quickshell.execDetached(["sh", "-c", "a=$(notify-send -a LucidShot -i \"$1\" -A \"edit=$4\" -A \"open=$5\" --wait \"$2\" \"$3\"); case \"$a\" in edit) qs ipc call snap edit \"$1\" ;; open) xdg-open \"$1\" ;; esac; true", "sh", entry.file, entry.temp ? I18n.tr("Screenshot copied") : I18n.tr("Screenshot saved"), entry.temp ? I18n.tr("It is on the clipboard only") : where, I18n.tr("Mark up"), I18n.tr("Open")]);
     }
 
     // the bar that speaks for the shell, of however many there are
@@ -587,16 +589,25 @@ ShellRoot {
                         return p.x - q.x;
                     });
                     const meet = (m, left) => {
-                        const h = m === workspacesMod ? m.compactHeight : m.height;
-                        const y = m.y + h;
-                        cap(m.modId, left ? "bl" : "br", 0);
-                        fillet(left ? 0 : bar.width - most, y, most, left, false, m);
                         const gap = left ? m.x : bar.width - m.x - m.width;
+                        // an open panel stops short of the side: the wall stays at the bar's height
+                        const h = m === workspacesMod || gap > 0.5 ? m.compactHeight : m.height;
+                        const y = m.y + h;
+                        // and the panel keeps its own rounded corner, a curve joining it to the wall
+                        const apart = gap > 0.5 && m.height > h + 0.5;
+                        const r = apart ? Math.min(most, Math.floor(gap / 2)) : most;
+                        if (!apart)
+                            cap(m.modId, left ? "bl" : "br", 0);
+
+                        fillet(left ? 0 : bar.width - r, y, r, left, false, m);
+                        if (apart)
+                            fillet(left ? Math.ceil(m.x) - r : Math.floor(m.x + m.width), y, r, !left, false, m);
+
                         if (gap > 0.5)
                             plan.bridges.push({ "x": left ? 0 : Math.floor(m.x + m.width), "y": m.y, "w": left ? Math.ceil(m.x) : bar.width - Math.floor(m.x + m.width), "h": h, "mod": m });
 
                         // where the curve starts, for edit mode's outline
-                        (plan.meets[m.modId] || (plan.meets[m.modId] = ({})))[left ? "left" : "right"] = ({ "y": y, "size": most });
+                        (plan.meets[m.modId] || (plan.meets[m.modId] = ({})))[left ? "left" : "right"] = ({ "y": y, "size": r });
                     };
                     // the overview's seat closing up at a side: the module sliding in behind
                     // fuses with it, its facing corner matching the seat's as that narrows
@@ -822,7 +833,7 @@ ShellRoot {
                 return plan;
             }
 
-            property real wsCollapse: (workspacesMod.expanded && !Prefs.barPopupMode) ? 0 : 1
+            property real wsCollapse: (workspacesMod.expanded && !workspacesMod.apart) ? 0 : 1
 
             // the modules are addressed by their id in Prefs.barModules; the
             // groups in Prefs.barLayout decide which slot each one lands in
@@ -2140,6 +2151,11 @@ ShellRoot {
     EditLayer {
     }
 
+    // the lock screen's style editor, full screen, the way edit mode is
+    LockStyleWindow {
+        shotUp: shotOverlay.visible
+    }
+
     // lucidshot: the engine that saves and copies captures, the overlay they
     // are chosen on, the cards they land in, pins, and the recording controls
     ShotEngine {
@@ -2175,11 +2191,11 @@ ShellRoot {
                     "screen": Monitors.focusedScreen ? Monitors.focusedScreen.name : ""
                 });
                 else
-                    toastMod.popup("copy", "Text copied", false);
+                    toastMod.popup("copy", I18n.tr("Text copied"), false);
             } else if (r.status === "notool") {
-                toastMod.popup("alert", "Install tesseract to copy text", true);
+                toastMod.popup("alert", I18n.tr("Install tesseract to copy text"), true);
             } else {
-                toastMod.popup("alert", "No text found", true);
+                toastMod.popup("alert", I18n.tr("No text found"), true);
             }
         }
     }
@@ -2197,7 +2213,7 @@ ShellRoot {
             return toastMod.popupSwatch(hex, text);
         }
         onFreezeFailed: (why) => {
-            return toastMod.popup("alert", "Couldn't capture the screen", true);
+            return toastMod.popup("alert", I18n.tr("Couldn't capture the screen"), true);
         }
     }
 
