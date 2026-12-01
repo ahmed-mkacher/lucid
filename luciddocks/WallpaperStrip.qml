@@ -420,25 +420,6 @@ Item {
 
             }
 
-            Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: appliedLabel.implicitWidth + Theme.dp(16)
-                height: Theme.dp(22)
-                radius: Theme.shapeFull
-                color: Theme.accent
-                visible: capRow.entry !== null && strip.appliedPath !== "" && strip.appliedPath === capRow.entry.path
-
-                LText {
-                    id: appliedLabel
-
-                    anchors.centerIn: parent
-                    role: "labelSmall"
-                    text: I18n.tr("On the desktop")
-                    color: Theme.fgAccent
-                }
-
-            }
-
             LText {
                 anchors.verticalCenter: parent.verticalCenter
                 role: "labelMedium"

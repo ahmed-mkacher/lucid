@@ -751,38 +751,26 @@ Item {
             Keys.onUpPressed: {
                 if (face.listVisible)
                     resultList.step(-1);
-                else if (face.pickerMode && wallStrip && face.pickerGrid)
+                else if (face.pickerMode && wallStrip && face.pickerGrid) {
                     wallStrip.stepVertical(-1);
-                else if (face.pickerMode && wallStrip && face.pickerUpDown)
+                    event.accepted = true;
+                } else if (face.pickerMode && wallStrip) {
                     wallStrip.step(-1);
+                    event.accepted = true;
+                }
 
             }
             Keys.onDownPressed: {
                 if (face.listVisible)
                     resultList.step(1);
-                else if (face.pickerMode && wallStrip && face.pickerGrid)
+                else if (face.pickerMode && wallStrip && face.pickerGrid) {
                     wallStrip.stepVertical(1);
-                else if (face.pickerMode && wallStrip && face.pickerUpDown)
+                    event.accepted = true;
+                } else if (face.pickerMode && wallStrip) {
                     wallStrip.step(1);
+                    event.accepted = true;
+                }
 
-            }
-            Keys.onLeftPressed: (event) => {
-                if (face.pickerMode && (face.pickerGrid || !face.pickerUpDown)) {
-                    if (wallStrip)
-                        wallStrip.step(-1);
-                    event.accepted = true;
-                } else {
-                    event.accepted = false;
-                }
-            }
-            Keys.onRightPressed: (event) => {
-                if (face.pickerMode && (face.pickerGrid || !face.pickerUpDown) && face.wallpaperModel) {
-                    if (wallStrip)
-                        wallStrip.step(1);
-                    event.accepted = true;
-                } else {
-                    event.accepted = false;
-                }
             }
             Keys.onDeletePressed: (event) => {
                 if (face.displayMode === "clipboard" && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) {
@@ -796,11 +784,30 @@ Item {
                 }
             }
             Keys.onTabPressed: (event) => {
+                if (event.modifiers & Qt.ControlModifier) {
+                    if (face.pickerMode && Prefs.liveWallpapers) {
+                        face.pickerKindRequested(face.mode === "live" ? "wallpaper" : "live");
+                        event.accepted = true;
+                        return;
+                    }
+                    event.accepted = false;
+                    return;
+                }
+                if (event.modifiers & Qt.AltModifier) {
+                    event.accepted = false;
+                    return;
+                }
                 face.cycleMode(event.modifiers & Qt.ShiftModifier ? -1 : 1);
                 event.accepted = true;
             }
             // Ctrl and a digit jumps straight to a mode, in the order the head shows them
             Keys.onPressed: (event) => {
+                var ctrlAlt = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier)) === (Qt.ControlModifier | Qt.AltModifier);
+                if (ctrlAlt && face.pickerMode && Prefs.liveWallpapers) {
+                    face.pickerKindRequested(face.mode === "live" ? "wallpaper" : "live");
+                    event.accepted = true;
+                    return;
+                }
                 if (!(event.modifiers & Qt.ControlModifier) || event.key < Qt.Key_1 || event.key > Qt.Key_9) {
                     event.accepted = false;
                     return ;
