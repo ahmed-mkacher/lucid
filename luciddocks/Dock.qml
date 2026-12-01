@@ -499,6 +499,10 @@ PanelWindow {
         if (text === ">wallpaper" && !exact && Prefs.liveWallpapers && LiveWall.isVideo(dockWindow.appliedWallpaper))
             text = ">live";
 
+        // a bare mode prefix gets a trailing space, so typed text doesn't stick to it
+        if (!exact && text !== "" && !text.endsWith(" ") && dockWindow.prefixFor(dockWindow.modeFor(text)) === text)
+            text = text + " ";
+
         dockWindow.launcherBuilt = true;
         if (launcherLoader.item)
             launcherLoader.item.searchText = text;
