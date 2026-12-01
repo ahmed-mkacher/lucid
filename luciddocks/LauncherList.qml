@@ -742,7 +742,7 @@ Item {
 
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                width: rowItem.kind === "clip" || rowItem.showsHide ? Math.round(38 * list.cs) : (rowItem.trailing !== "" ? Math.round(28 * list.cs) : (rowItem.showsHint ? hint.implicitWidth + Math.round(26 * list.cs) : 0))
+                width: Math.max(rowItem.showsDrop || rowItem.showsHide ? Math.round(40 * list.cs) : 0, rowItem.showsHint && !rowItem.showsDrop ? hint.implicitWidth + Math.round(26 * list.cs) : 0, rowItem.trailing !== "" ? Math.round(28 * list.cs) : 0)
                 height: 1
             }
 
@@ -754,7 +754,7 @@ Item {
                 anchors.rightMargin: list.edgeSpace
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Math.round(5 * list.cs)
-                visible: rowItem.showsHint && !rowItem.showsHide
+                visible: rowItem.showsHint && !rowItem.showsHide && !rowItem.showsDrop
                 opacity: rowItem.lit
 
                 Icon {
