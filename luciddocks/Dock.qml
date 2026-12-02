@@ -509,10 +509,13 @@ PanelWindow {
     }
 
     onMenuOpenChanged: {
-        if (dockWindow.menuOpen)
+        if (dockWindow.menuOpen) {
             dockWindow.launcherBuilt = true;
-        else
+            // a fresh open always shows current rows, even if a fade guard is stuck
+            dockWindow.rebuildResults(true);
+        } else {
             dockWindow.openedFromDock = false;
+        }
         // window titles only reach lastIpcObject on a refresh, and search reads them
         if (dockWindow.menuOpen)
             toplevelRefresh.restart();
@@ -526,6 +529,8 @@ PanelWindow {
             }
         } else {
             dockWindow.dropStaleTemps();
+            if (launcherLoader.item && launcherLoader.item.holding)
+                launcherLoader.item.swapNow();
             dockWindow.syncStripToCurrent();
         }
     }
@@ -1681,10 +1686,10 @@ PanelWindow {
         return out;
     }
 
-    function rebuildResults() {
+    function rebuildResults(force) {
         // nothing lands under a fade-out (a clipboard refresh, a window opening):
         // the swap rebuilds once it is out of sight
-        if (launcherLoader.item && launcherLoader.item.holding)
+        if (!force && launcherLoader.item && launcherLoader.item.holding)
             return ;
 
         var raw = dockWindow.rawQuery;
