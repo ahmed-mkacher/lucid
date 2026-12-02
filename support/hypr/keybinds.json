@@ -51,7 +51,7 @@
     { "id": "special-comms", "keys": "SUPER + SHIFT + D", "desc": "Move window to comms workspace", "category": "Workspaces", "type": "lua", "lua": "hl.dsp.window.move({ workspace = \"special:comms\" })" },
     { "id": "special-todo", "keys": "SUPER + SHIFT + R", "desc": "Move window to to-do workspace", "category": "Workspaces", "type": "lua", "lua": "hl.dsp.window.move({ workspace = \"special:todo\" })" },
     { "id": "special-music", "keys": "SUPER + A", "desc": "Music workspace", "category": "Workspaces", "type": "lua", "lua": "specials.show(\"music\")" },
-    { "id": "special-sysmon", "keys": "SUPER + X", "desc": "System monitor workspace", "category": "Workspaces", "type": "lua", "lua": "specials.show(\"sysmon\")" },
+    { "id": "special-sysmon", "keys": "SUPER + X", "desc": "System monitor workspace", "category": "Workspaces", "type": "lua", "lua": "specials.toggle(\"sysmon\")" },
     { "id": "win-to-music", "keys": "SUPER + SHIFT + A", "desc": "Move window to music workspace", "category": "Workspaces", "type": "lua", "lua": "hl.dsp.window.move({ workspace = \"special:music\" })" },
     { "id": "win-to-sysmon", "keys": "SUPER + SHIFT + X", "desc": "Move window to system monitor workspace", "category": "Workspaces", "type": "lua", "lua": "hl.dsp.window.move({ workspace = \"special:sysmon\" })" },
     { "id": "special-scratchpad", "keys": "SUPER + S", "desc": "Scratchpad workspace", "category": "Workspaces", "type": "lua", "lua": "specials.show(\"special\")" },
