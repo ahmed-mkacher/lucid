@@ -1062,7 +1062,7 @@ Singleton {
     readonly property var barLayoutGroups: root.parseBarLayout(root.barLayout)
     readonly property var widgetKeys: ["widgetsEnabled", "widgetSnap", "widgetLockAll", "widgetHideFullscreen", "widgetOnTop"]
     readonly property var lockKeys: ["lockPreset", "lockSlots", "lockWidgetOpts", "lockBlur", "lockDim", "lockTint", "lockDive", "lockIdleBack", "lockOtherScreens", "lockLoginWeather", "lockLoginSync"]
-    readonly property var idleKeys: ["idleDim", "idleDimAfter", "idleDimLevel", "idleDimKeyboard", "idleLock", "idleLockAfter", "idleScreenOff", "idleScreenOffAfter", "idleSuspend", "idleSuspendAfter", "idleSuspendOnAc", "idleLockBeforeSleep", "idleWakeAfterSleep", "idleRespectInhibitors", "idleWhileMedia"]
+    readonly property var idleKeys: ["idleDim", "idleDimAfter", "idleDimLevel", "idleDimKeyboard", "idleLock", "idleLockAfter", "idleScreenOff", "idleScreenOffAfter", "idleSuspend", "idleSuspendAfter", "idleSuspendOnAc", "idleLockBeforeSleep", "idleWakeAfterSleep", "idleRespectInhibitors", "idleWhileMedia", "aodEnabled"]
     readonly property var envKeys: ["envCursorTheme", "envCursorSize", "envCursorShadow", "envLegacyCursor", "envCursorStyle", "envCursorSet", "envIconTheme", "envLegacyIcons", "envIconSet", "envGtkTheme", "envQtStyle", "envQtPlatformTheme", "envColorScheme", "envFontSync", "envAppFont", "envAppFontSize", "envDocumentFont", "envDocumentFontSize", "envMonoFont", "envMonoFontSize", "envApplyGtk", "envApplyQt", "envApplyHypr", "envAdopted"]
     readonly property var specialKeys: ["specialScratchpad", "specialMusic", "specialComms", "specialTodo", "specialSysmon", "specialMusicApps", "specialCommsApps", "specialTodoApps", "specialSysmonApps", "specialKeepApps", "specialHideOnSwitch", "specialDim", "specialBlur", "specialGaps"]
     readonly property var glassKeys: ["glassApps", "glassValues"]
@@ -1456,6 +1456,9 @@ Singleton {
     property alias idleRespectInhibitors: s.idleRespectInhibitors
     property alias idleWhileMedia: s.idleWhileMedia
 
+    // the screen-off step dozes on the always-on display instead of going dark
+    property alias aodEnabled: s.aodEnabled
+
     property alias desktopSelection: s.desktopSelection
     property alias desktopMenu: s.desktopMenu
     property alias desktopIcons: s.desktopIcons
@@ -1553,6 +1556,7 @@ Singleton {
     property alias launcherCalculator: s.launcherCalculator
     property alias launcherSettingsResults: s.launcherSettingsResults
     property alias launcherContentScale: s.launcherContentScale
+    property alias launcherRows: s.launcherRows
     property alias launcherHiddenApps: s.launcherHiddenApps
 
     // the launcher's m3 metrics, read by the dock's geometry and the face alike
@@ -1611,7 +1615,7 @@ Singleton {
         { "key": "startup", "icon": "start", "keys": "autostart login apps open at login run startup environment variables env xdg session", "group": I18n.tr("System"), "label": I18n.tr("Startup"), "title": I18n.tr("Startup"), "blurb": I18n.tr("Apps opened when you log in, system autostart and environment variables") },
         { "key": "language", "icon": "language", "keys": "language idioma translation translate locale import export json español spanish", "group": I18n.tr("System"), "label": I18n.tr("Language"), "title": I18n.tr("Language"), "blurb": I18n.tr("The language of the shell, and adding or sharing a translation") },
         { "key": "notifications", "icon": "notifications", "keys": "popups toasts do not disturb dnd quiet hours sound muted apps caps lock num lock microphone", "group": I18n.tr("System"), "label": I18n.tr("Notifications"), "title": I18n.tr("Notifications"), "blurb": I18n.tr("Popups, quiet hours, sound and which applications may interrupt you"), "toggle": "barNotifications" },
-        { "key": "idle", "icon": "bedtime", "keys": "sleep suspend lock dim screen off hypridle caffeine", "group": I18n.tr("System"), "label": I18n.tr("Idle"), "title": I18n.tr("Idle and Sleep"), "blurb": I18n.tr("What happens when you walk away: dimming, locking, screen off and suspend"), "toggle": "idleEnabled" },
+        { "key": "idle", "icon": "bedtime", "keys": "sleep suspend lock dim screen off hypridle caffeine aod always on display ambient", "group": I18n.tr("System"), "label": I18n.tr("Idle"), "title": I18n.tr("Idle and Sleep"), "blurb": I18n.tr("What happens when you walk away: dimming, locking, screen off and suspend"), "toggle": "idleEnabled" },
         { "key": "datetime", "icon": "schedule", "keys": "clock time zone location 24 hour seconds week monday sunday units metric imperial celsius fahrenheit temperature wind mph timer pomodoro focus break alarm world", "group": I18n.tr("System"), "label": I18n.tr("Date & Time"), "title": I18n.tr("Date and Time"), "blurb": I18n.tr("Where you are, the clock, and its timers") },
         { "key": "storage", "icon": "hard_drive", "keys": "disk space storage usage free full clean cleanup cache trash duplicates large files drives ssd health smart trim mount", "group": I18n.tr("System"), "label": I18n.tr("Storage"), "title": I18n.tr("Storage"), "blurb": I18n.tr("What fills your drives, what could go, and the drives themselves") },
         { "key": "about", "icon": "info", "keys": "version update upgrade install release beta restart lucid", "group": I18n.tr("System"), "label": I18n.tr("About"), "title": I18n.tr("About"), "blurb": I18n.tr("Lucid") },
@@ -1959,6 +1963,7 @@ Singleton {
         "idleWakeAfterSleep": true,
         "idleRespectInhibitors": true,
         "idleWhileMedia": true,
+        "aodEnabled": true,
         "desktopSelection": true,
         "desktopMenu": true,
         "desktopIcons": false,
@@ -2080,6 +2085,7 @@ Singleton {
         "launcherCalculator": true,
         "launcherSettingsResults": true,
         "launcherContentScale": 0.8,
+        "launcherRows": 9,
         "launcherHiddenApps": "",
         "monitorWorkspaces": "{}"
     })
@@ -2767,6 +2773,7 @@ Singleton {
             property bool idleWakeAfterSleep: true
             property bool idleRespectInhibitors: true
             property bool idleWhileMedia: true
+            property bool aodEnabled: true
             property bool desktopSelection: true
             property bool desktopMenu: true
             property bool desktopIcons: false
@@ -2895,6 +2902,7 @@ Singleton {
             property bool launcherCalculator: true
             property bool launcherSettingsResults: true
             property real launcherContentScale: 0.8
+            property int launcherRows: 9
             property string launcherHiddenApps: ""
             property string monitorWorkspaces: "{}"
         }

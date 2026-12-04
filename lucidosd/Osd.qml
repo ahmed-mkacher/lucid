@@ -376,7 +376,8 @@ PanelWindow {
 
     }
     // idle dimming moves the backlight too: nothing ticks while you are away,
-    // or as it comes back up when you return
+    // or as it comes back up when you return. the always-on display's own
+    // dimming shows no card at all
     // the first level a display reports is only seeding the card: a ddc/ci read
     // comes back after the shell is up, and would pop the osd on its own
     property string brightSeen: ""
@@ -385,7 +386,7 @@ PanelWindow {
             osdWindow.brightSeen = osdWindow.screenName;
             return ;
         }
-        if (!osdWindow.ready)
+        if (!osdWindow.ready || Aod.steering)
             return ;
 
         osdWindow.showBrightness();

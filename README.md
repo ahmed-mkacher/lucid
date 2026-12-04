@@ -18,7 +18,7 @@ The shell, its own apps, its own icons, pointer and login screen, all coloured b
 **[Changelog](CHANGELOG.md)**
 
 <p>
-  <a href="https://github.com/Sn3akyy1/lucid/releases"><img alt="Version" src="https://img.shields.io/badge/VERSION-v1.21.1-00F0FF?style=for-the-badge&labelColor=00363A"></a>
+  <a href="https://github.com/Sn3akyy1/lucid/releases"><img alt="Version" src="https://img.shields.io/badge/VERSION-v1.21.2-00F0FF?style=for-the-badge&labelColor=00363A"></a>
   <a href="https://github.com/Sn3akyy1/lucid/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Sn3akyy1/lucid?style=for-the-badge&label=STARS&labelColor=00363A&color=B7C7EA"></a>
   <a href="https://github.com/Sn3akyy1/lucid/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/Sn3akyy1/lucid?style=for-the-badge&label=LAST%20COMMIT&labelColor=00363A&color=80D4DC"></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/LICENSE-MIT-80CBC4?style=for-the-badge&labelColor=00363A"></a>
@@ -35,13 +35,13 @@ The shell, its own apps, its own icons, pointer and login screen, all coloured b
 </div>
 
 > [!TIP]
-> **New in v1.21.1: the lock screen, made yours, and Lucid in your language.**
-> Six lock screen styles with widgets you place yourself, worn by the login
-> screen too; Spanish, Russian, German and Turkish, with an on-screen keyboard
-> that types in your layout; a workspace overview that comes down from the top;
-> and a tap of Ctrl to find the pointer. The shell shows the highlights once
-> after you update; everything is in the
-> [changelog](CHANGELOG.md#v1211--2026-11-22).
+> **New in v1.21.2: a screen that dozes, and notifications made over.**
+> An always-on display when the idle settings turn the screen off; a
+> notification centre rebuilt in Material You, with cards in the corner while
+> the bar is off; your other calendars beside your reminders; a wallpaper sheet
+> in edit mode; and Spotify in Lucid's colours. The shell shows the highlights
+> once after you update; everything is in the
+> [changelog](CHANGELOG.md#v1212--2026-12-02).
 
 > [!NOTE]
 > **Hear about new versions** with **Watch → Custom → Releases** at the top of
@@ -113,7 +113,7 @@ Google Sans Flex, built in
 <td><img src="assets/lucidshot.webp" alt="LucidShot over a frozen screen"><br><sub><b>LucidShot.</b> Drag out a region or click a window on the frozen screen.</sub></td>
 </tr>
 <tr>
-<td><img src="assets/lock-screen.webp" alt="The lock screen with a big two-tone clock, the song playing and the weather"><br><sub><b>The lock screen.</b> Six styles and widgets you place yourself; the login screen wears it too.</sub></td>
+<td><img src="assets/lock-screen.webp" alt="The lock screen with a big two-tone clock, the song playing and the weather"><br><sub><b>The lock screen.</b> Ten styles and widgets you place yourself; the login screen wears it too.</sub></td>
 <td><img src="assets/language.webp" alt="Settings in German, with the on-screen keyboard in the German layout"><br><sub><b>Your language.</b> Settings in German, and the on-screen keyboard in your layout.</sub></td>
 </tr>
 <tr>
@@ -191,7 +191,7 @@ come from.
 | `--no-apps` | Skips the app picker: no apps are installed and the dock is left unpinned |
 | `--apps LIST` | Installs exactly these apps instead of asking, comma-separated, as `--list` prints them |
 | `--no-look` | Skips the look checklist: fastfetch, foot's colour include and the kitty config are left alone |
-| `--look LIST` | Applies exactly these look items instead of asking: `fastfetch`, `foot`, `kitty` |
+| `--look LIST` | Applies exactly these look items instead of asking: `fastfetch`, `foot`, `kitty`, `spicetify` |
 | `--list` | Prints the apps and look items `--apps` and `--look` take, then exits |
 | `--no-wallpapers` | Doesn't copy the bundled wallpapers (about 1.3 GB, live ones included) |
 | `--no-sddm` | Leaves the login screen theme out |
@@ -535,6 +535,14 @@ while nothing plays.
   Bluetooth, what is playing, notifications and the power buttons. It counts your
   tries against faillock, warns about Caps Lock, plays a live wallpaper behind
   its blur, and takes a fingerprint (with `fprintd`) as well as the password.
+- **Always-on display**: when the idle settings turn the screen off, it dozes
+  instead, over the lock or the desktop: the lock screen's clock, the date,
+  the weather, the battery, the next alarm, who wrote to you and what is
+  playing, dim on true black. The backlight sinks with it, everything shifts a
+  few pixels a minute against burn-in, and any key or a nudge of the mouse
+  brings the screen straight back. One switch under *Settings → Idle* puts the
+  dark screen back. Your own hypridle can call `qs ipc call aod idle` in its
+  screen-off step (it answers `true` when it dozed).
 - **Login screen**: the lock ported to SDDM, painted from the shell's own
   colours, each account with its own wallpaper and palette, live wallpapers
   included, and fingerprint login if you want it.
@@ -744,6 +752,7 @@ on argument-free calls, so using it everywhere saves you the surprise.
 | Target | Functions |
 | --- | --- |
 | `launcher` | `toggle` `open` `close` `wallpaper` `live` `theme` `power` `emoji` `clipboard` `blur` `command` `shuffle` `search <query>` `hide <id>` `unhide <id>` `hidden` |
+| `bar` | `toggle` `on` `off` `isEnabled` (the Bar switch in Settings) |
 | `controlcentre` | `toggle` `open` `close` |
 | `media` | `toggle` `open` `close` `identify` `lyrics` `playPause` `next` `previous` |
 | `clock` | `open <tab>` `toggle` `close`, *tab* being `today`, `calendar`, `timer`, `stopwatch` or `world` |
@@ -761,6 +770,7 @@ on argument-free calls, so using it everywhere saves you the surprise.
 | `toast` | `show <icon> <label>` `warn <icon> <label>` |
 | `sounds` | `play <name>` `list` |
 | `lock` | `lock` `unlock` `isLocked` `status` (nothing here gets past the password) |
+| `aod` | `idle` `doze` `wake` `toggle` `on` `off` `isDozing` `status` |
 | `session` | `toggle` `open` `close` |
 | `switcher` | `next` `prev` `toggle` `open` `close` `status` |
 | `keybinds` | `toggle` `open` `close` `edit` `editBind <id>` |
@@ -812,6 +822,7 @@ Lumen and Lens run as their own processes with launchers of their own:
 | `xdg-desktop-portal-hyprland` `xdg-desktop-portal-gtk` | Screen sharing and portals |
 | `smartmontools` `udisks2` `inotify-tools` | Drive health, mounting, the camera toast |
 | `curl` `libnotify` `xdg-utils` `noto-fonts-emoji` | Weather, lyrics, notifications, links, emoji |
+| `python-dateutil` | Subscribed calendars |
 
 **The Hyprland config and the look** (unless `--no-hypr` / `--no-look`):
 `fish` · `playerctl` · `starship` · `ttf-jetbrains-mono-nerd`. The apps you tick
