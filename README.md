@@ -205,9 +205,11 @@ come from.
 
 Unless you pass `--no-apps`, `--apps`, or `-y`, or stdin is not a terminal, the
 installer draws a list of optional apps grouped by browser, terminal, editor,
-office suite and notes. Apps already installed start ticked. Nothing else is
-installed unless you tick it. The installer window draws the same list behind
-**Choose apps**, and hands its ticks to the same `--apps`.
+office, notes and media, the last holding Spotify and the ArtCraft apps,
+FigCraft, PdfCraft, FilmCraft and the rest. Apps already installed start
+ticked. Nothing else is installed unless you tick it. The installer window
+draws the same list behind **Choose apps**, and hands its ticks to the same
+`--apps`.
 
 | Key | Does |
 | --- | --- |

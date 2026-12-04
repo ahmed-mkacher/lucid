@@ -80,6 +80,13 @@ have_pkg() {
     return 1
 }
 
+# a look item is offered when the tool it styles is here. spicetify is the
+# exception: the theme only needs Spotify, and spicetify comes with it
+look_present() {
+    command -v "$1" &>/dev/null && return 0
+    [[ $1 == spicetify ]] && have_pkg spotify
+}
+
 # the optional apps, and what each one opens. every row is
 # section|binding id|label|package|command, and the binding id is the key in
 # keybinds.json the picker's default rewrites. files is not here: SUPER+E opens
@@ -98,12 +105,30 @@ APP_ROWS=(
     "Editor|editor|Zed|zed|zeditor"
     "Editor|editor|VSCodium|vscodium-bin|codium"
     "Editor|editor|VS Code|code|code"
+    "Editor|design|FigCraft|figcraft|figcraft"
+    "Editor|design|CADCraft|cadcraft|cadcraft"
+    "Editor|design|Craft Anything|craft-anything-bin|craft-anything"
     "Office|office|LibreOffice|libreoffice-fresh|libreoffice"
     "Office|office|ONLYOFFICE|onlyoffice-bin|onlyoffice-desktopeditors"
+    "Office|office|PdfCraft|pdfcraft|pdfcraft"
+    "Office|office|WordCraft|wordcraft|wordcraft"
+    "Office|office|DeckCraft|deckcraft|deckcraft"
+    "Office|office|GridCraft|gridcraft|gridcraft"
+    "Office|office|DesignCraft|designcraft|designcraft"
     "Notes|notes|Obsidian|obsidian-bin|obsidian"
     "Notes|notes|Notion|notion-app-electron|notion-app-electron"
     "Notes|notes|Logseq|logseq-desktop-bin|logseq"
     "Notes|notes|Joplin|joplin-desktop|joplin-desktop"
+    "Media|media|Spotify|spotify|spotify"
+    "Media|media|PhotoCraft|photocraft|photocraft"
+    "Media|media|VectorCraft|vectorcraft|vectorcraft"
+    "Media|media|FilmCraft|filmcraft|filmcraft"
+    "Media|media|LightCraft|lightcraft|lightcraft"
+    "Media|media|EffectCraft|effectcraft|effectcraft"
+    "Media|media|AniCraft|anicraft|anicraft"
+    "Media|media|TextureCraft|texturecraft|texturecraft"
+    "Media|media|MaterialCraft|materialcraft|materialcraft"
+    "Media|media|SoundCraft|soundcraft|soundcraft"
 )
 # the look checklist, in the same shape: section|key|label|key|note. a key is
 # also the command the item needs, so an absent one is never offered
@@ -128,7 +153,7 @@ list_catalog() {
     for rec in "${LOOK_ROWS[@]}"; do
         IFS='|' read -r _ _ _ key _ <<< "$rec"
         inst=0
-        if command -v "$key" &>/dev/null; then inst=1; fi
+        if look_present "$key"; then inst=1; fi
         printf 'look|%s|%s\n' "$rec" "$inst"
     done
 }
@@ -173,7 +198,7 @@ ${b}Lucid $VERSION installer${r}
 
   ${b}Apps${r}
   during the dependencies step a numbered list offers an optional
-  browser, terminal, editor, office suite and notes apps; installed
+  browser, terminal, editor, office, notes and media apps; installed
   ones are marked and kept. type the numbers to install (1,3,5), all
   for everything, enter to install none, q to stop. Only browser,
   terminal and editor have a bind, and a section whose one installed
@@ -1728,7 +1753,7 @@ if [[ $WITH_THEMING -eq 1 ]]; then
             local -a num=() item=()
             for rec in "${LOOK_ROWS[@]}"; do
                 IFS='|' read -r _ _ l k note <<< "$rec"
-                command -v "$k" &>/dev/null || continue
+                look_present "$k" || continue
                 n=$((n + 1))
                 num[$n]=$k
                 printf ' %2d) %-9s %s\n' "$n" "$l" "$note"
@@ -1768,7 +1793,7 @@ if [[ $WITH_THEMING -eq 1 ]]; then
         # picker, which never offers one
         if (( ${#LOOK_SELECTED[@]} )); then
             for i in "${!LOOK_SELECTED[@]}"; do
-                if ! command -v "$i" &>/dev/null; then
+                if ! look_present "$i"; then
                     unset "LOOK_SELECTED[$i]"
                     say "  ${dim}$i is not installed, so the look skips it${r}"
                 fi
@@ -1963,6 +1988,8 @@ if [[ $WITH_THEMING -eq 1 ]]; then
             else
                 say "  ${dim}spicetify uses $spice_theme; Lucid's: spicetify config current_theme Lucid color_scheme lucid && spicetify apply${r}"
             fi
+        elif [[ -n ${LOOK_SELECTED[spicetify]:-} ]]; then
+            warn "spicetify is not installed, so the Spotify theme was skipped (install spicetify-cli and run the look again)"
         fi
 
         # spotify's own launcher (the aur package's /usr/bin/spotify) takes its

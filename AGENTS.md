@@ -19,5 +19,5 @@ Lucid — a QML/Quickshell desktop shell with shell/Python helpers. QML/Python c
 
 ## Known state (update when it changes)
 
-- `custom` contained all of `upstream/main` at cc20da3 (2026-12-03).
+- `custom` contains all of `upstream/main` at be47102 (Lucid v1.21.2), merged in fb7a150 (2026-12-04).
 - Local `main` is bound to prunable worktree `/tmp/opencode/lucid-upstream`; run `git worktree prune` before checking it out.
