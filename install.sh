@@ -164,18 +164,18 @@ ${b}Lucid $VERSION installer${r}
   -h, --help     this message
 
   ${b}Apps${r}
-  during the dependencies step a picker lists an optional browser,
-  terminal, editor, office suite and notes apps. Up/Down or k/j move,
-  space toggles, d sets that section's default, enter finishes. Apps
-  are optional: tick nothing and none are installed. Only browser,
-  terminal and editor have a bind, so d does nothing on the others.
-  Files is Lumen, which ships with the shell, so SUPER + E always
-  opens it.
+  during the dependencies step a numbered list offers an optional
+  browser, terminal, editor, office suite and notes apps; installed
+  ones are marked and kept. type the numbers to install (1,3,5), all
+  for everything, enter to install none, q to stop. Only browser,
+  terminal and editor have a bind, and a section whose one installed
+  app is picked keeps it as the default. Files is Lumen, which ships
+  with the shell, so SUPER + E always opens it.
 
   ${b}Look${r}
-  a second picker offers fastfetch, the foot palette include and the
-  kitty config. Tick only what you want; nothing is applied
-  otherwise. --no-look skips it whole.
+  a second numbered list offers fastfetch, the foot palette include
+  and the kitty config. type the numbers you want, or all; nothing
+  is applied otherwise. --no-look skips it whole.
 EOF
     exit 0
 }
@@ -415,190 +415,71 @@ why_lines() {
     done
 }
 
-# inline checkbox picker for the optional apps. installed apps start ticked; a
-# section whose only ticked app is installed starts with it as that section's
-# default. choices land in PICK_SELECTED (packages) and PICK_DEFAULT (binding
-# id -> exec) when the picker exits. drawn in place rather than full-screen:
-# the list is printed once and rewritten with cursor-up, so the scrollback
-# keeps it after the picker is gone.
+# optional apps: a numbered list, installed ones marked and kept.
+# empty or "s" installs none, "all" installs every row, "1,3,5" picks rows,
+# "q" stops. The choice goes through select_apps, so --apps shares one path.
 pick_apps() {
-    # each section's header says where that category lands, where it does
-    local -A sec_note=(
-        [browser]="opens in the scratchpad (SUPER + S) · SUPER + W opens the default"
-        [terminal]="SUPER + Return opens the default"
-        [editor]="SUPER + C opens the default"
-        [notes]="opens in the To-do workspace (SUPER + R)"
-    )
-    local -a sec=() sid=() label=() pkg=() exe=()
-    local -A on=() have=() def=()
-    local rec s i l p e cur=0 cnt only key k2 k3 mark note lines picked defs d skip="" quit="" row changed=0
+    PICK_SELECTED=()
+    PICK_DEFAULT=()
+    [[ $ASSUME_YES -eq 1 ]] && return 0
 
+    local rec s i l p e n=0 got
+    local -a num=() want=()
     for rec in "${APP_ROWS[@]}"; do
         IFS='|' read -r s i l p e <<< "$rec"
-        sec+=("$s"); sid+=("$i"); label+=("$l"); pkg+=("$p"); exe+=("$e")
-    done
-
-    for i in "${!pkg[@]}"; do
-        if have_pkg "${pkg[i]}"; then
-            on[$i]=1
-            have[$i]=1
-        fi
-    done
-
-    # a section with exactly one installed app gets it as the default
-    for s in browser terminal editor; do
-        cnt=0; only=-1
-        for i in "${!pkg[@]}"; do
-            [[ ${sid[i]} == "$s" ]] || continue
-            [[ -n ${have[$i]:-} ]] || continue
-            cnt=$((cnt + 1))
-            only=$i
-        done
-        if [[ $cnt -eq 1 ]]; then def[$s]=$only; fi
-    done
-
-    # Ctrl-C must not leave the terminal with a hidden cursor, reverse video or
-    # a muted tty
-    trap 'stty echo 2>/dev/null || true; printf "\e[0m\e[?25h"; exit 130' INT TERM
-    printf '\e[?25l'
-    # echo stays off for the whole picker: between reads the tty would print
-    # keys pressed while the redraw runs all over the list
-    stty -echo 2>/dev/null || true
-
-    lines=0
-    # one printf per row and every row is cut to the terminal width, so a row
-    # is always exactly one visual row and counting back cannot drift.
-    line() {
-        local st="$1" row="$2"
-        row=${row:0:cols-1}
-        printf '%s%s\e[0m\e[K\n' "$st" "$row"
-        lines=$((lines + 1))
-    }
-    draw() {
-        cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
-        if (( lines > 0 )); then printf '\e[%dA' "$lines"; fi
-        lines=0
-        line "$b" "Apps to install"
-        line "$dim" "optional - Lucid runs without any of these"
-        s=""
-        for i in "${!pkg[@]}"; do
-            if [[ ${sec[i]} != "$s" ]]; then
-                s=${sec[i]}
-                note=${sec_note[${sid[i]}]:-}
-                line "" ""
-                line "$b" " $s${note:+ $note}"
-            fi
-            mark="[ ]"
-            if [[ -n ${on[$i]:-} ]]; then mark="[x]"; fi
-            note=""
-            if [[ -n ${have[$i]:-} ]]; then note="(installed)"; fi
-            if [[ ${def[${sid[i]}]:-} == "$i" ]]; then
-                note="${note:+$note }(default)"
-            fi
-            printf -v row ' %s %-18s%s' "$mark" "${label[i]}" "${note:+ $note}"
-            if [[ $i -eq $cur ]]; then
-                line $'\e[7m' "$row"
-            elif [[ -n ${have[$i]:-} ]]; then
-                # installed rows are locked on, so they read as done, not open
-                line "$dim" "$row"
-            else
-                line "" "$row"
-            fi
-        done
-        line "" ""
-        line "$dim" "  up/down or j/k move   space toggle   d default   enter install   s skip   q quit"
-    }
-
-    draw
-    while :; do
-        changed=0
-        IFS= read -rsn1 key || key=""
-        if [[ -z $key || $key == $'\n' ]]; then break; fi
-        if [[ $key == $'\e' ]]; then
-            # arrows arrive as ESC [ A/B
-            IFS= read -rsn1 -t 0.02 k2 || k2=""
-            if [[ $k2 == '[' ]]; then
-                IFS= read -rsn1 -t 0.02 k3 || k3=""
-                case "$k3" in
-                    A) if (( cur > 0 )); then cur=$((cur - 1)); changed=1; fi ;;
-                    B) if (( cur < ${#pkg[@]} - 1 )); then cur=$((cur + 1)); changed=1; fi ;;
-                esac
-            fi
+        n=$((n + 1))
+        num[$n]=$p
+        if have_pkg "$p"; then
+            want+=("$p")
+            printf ' %2d) %-9s %-18s (installed)\n' "$n" "$s" "$l"
         else
-            case "$key" in
-                s) skip=1; break ;;
-                q) quit=1; break ;;
-                k) if (( cur > 0 )); then cur=$((cur - 1)); changed=1; fi ;;
-                j) if (( cur < ${#pkg[@]} - 1 )); then cur=$((cur + 1)); changed=1; fi ;;
-                ' ')
-                    # an installed app stays selected: space leaves it alone
-                    if [[ -z ${have[$cur]:-} ]]; then
-                        if [[ -n ${on[$cur]:-} ]]; then
-                            unset "on[$cur]"
-                            # a default that is no longer selected is no default
-                            if [[ ${def[${sid[cur]}]:-} == "$cur" ]]; then
-                                unset "def[${sid[cur]}]"
-                            fi
-                        else
-                            on[$cur]=1
-                        fi
-                        changed=1
-                    fi
-                    ;;
-                d)
-                    # only the sections with a bind can hold a default
-                    case "${sid[cur]}" in
-                        browser|terminal|editor)
-                            if [[ -n ${on[$cur]:-} ]]; then
-                                if [[ ${def[${sid[cur]}]:-} == "$cur" ]]; then
-                                    unset "def[${sid[cur]}]"
-                                else
-                                    def[${sid[cur]}]=$cur
-                                fi
-                                changed=1
-                            fi
-                            ;;
-                    esac
-                    ;;
-            esac
+            printf ' %2d) %-9s %-18s\n' "$n" "$s" "$l"
         fi
-        if (( changed )); then draw; fi
     done
 
-    # one short drain of keys still queued, so a held key cannot spill onto the
-    # next prompt
-    while IFS= read -rsn1 -t 0.01 _; do :; done
-    trap - INT TERM
-    stty echo 2>/dev/null || true
-    printf '\e[0m\e[?25h\n'
-
-    if [[ -n $quit ]]; then printf 'stopped.\n'; exit 1; fi
-
-    if [[ -n $skip ]]; then
-        PICK_SELECTED=()
-        PICK_DEFAULT=()
+    read -rp "apps to install (1,3,5 · all · enter to skip · q to stop): " got
+    if [[ $got == q ]]; then
+        printf 'stopped.\n'
+        exit 1
+    fi
+    if [[ -z $got || $got == s ]]; then
         printf '  apps skipped\n'
         return 0
     fi
+    if [[ $got == all ]]; then
+        want=()
+        for rec in "${APP_ROWS[@]}"; do
+            IFS='|' read -r _ _ _ p _ <<< "$rec"
+            want+=("$p")
+        done
+    else
+        for n in ${got//,/ }; do
+            [[ $n =~ ^[0-9]+$ && -n ${num[$n]:-} ]] || die "no such app number: $n"
+            want+=("${num[$n]}")
+        done
+    fi
+    select_apps "${want[*]}"
 
-    PICK_SELECTED=()
-    for i in "${!pkg[@]}"; do
-        if [[ -n ${on[$i]:-} ]]; then PICK_SELECTED+=("${pkg[i]}"); fi
+    # a section with exactly one installed app keeps it as that bind's default,
+    # as the old checkbox picker did
+    local c only
+    for s in browser terminal editor; do
+        c=0
+        only=""
+        for rec in "${APP_ROWS[@]}"; do
+            IFS='|' read -r _ i _ p e <<< "$rec"
+            [[ $i == "$s" ]] || continue
+            have_pkg "$p" || continue
+            c=$((c + 1))
+            only=$p
+        done
+        if (( c == 1 )) && [[ -z ${PICK_DEFAULT[$s]:-} ]] && [[ " ${PICK_SELECTED[*]} " == *" $only "* ]]; then
+            for rec in "${APP_ROWS[@]}"; do
+                IFS='|' read -r _ i _ p e <<< "$rec"
+                if [[ $p == "$only" ]]; then PICK_DEFAULT[$s]=$e; break; fi
+            done
+        fi
     done
-    PICK_DEFAULT=()
-    for i in "${!pkg[@]}"; do
-        if [[ ${def[${sid[i]}]:-} == "$i" ]]; then PICK_DEFAULT[${sid[i]}]=${exe[i]}; fi
-    done
-
-    picked="none"
-    (( ${#PICK_SELECTED[@]} )) && picked="${PICK_SELECTED[*]}"
-    defs="none"
-    d=""
-    for key in browser terminal editor; do
-        if [[ -n ${PICK_DEFAULT[$key]:-} ]]; then d+="${d:+, }$key=${PICK_DEFAULT[$key]}"; fi
-    done
-    [[ -n "$d" ]] && defs="$d"
-    printf '  selected: %s   default: %s\n' "$picked" "$defs"
 }
 
 # --apps: the same choice, named on the command line, for the installer window
@@ -1788,110 +1669,43 @@ if [[ $WITH_THEMING -eq 1 ]]; then
     # a checklist rather than one blanket question: each item only touches the
     # file it names, and is backed up first because the user owns it
     if [[ $WITH_LOOK -eq 1 ]]; then
+        # the look checklist, numbered: only an installed tool gets a row
         pick_look() {
-            local -a label=() note=() keys=()
-            local -A on=()
-            local rec l k n cur=0 lines=0 i key k2 k3 mark skip="" quit="" row changed=0
-
-            # only an installed tool gets a row; nothing installed, nothing to ask
-            for rec in "${LOOK_ROWS[@]}"; do
-                IFS='|' read -r _ _ l k n <<< "$rec"
-                command -v "$k" &>/dev/null || continue
-                label+=("$l"); note+=("$n"); keys+=("$k")
-            done
-
             LOOK_SELECTED=()
-            if (( ${#label[@]} == 0 )); then
+            [[ $ASSUME_YES -eq 1 ]] && return 0
+
+            local rec l k note n=0 got
+            local -a num=() item=()
+            for rec in "${LOOK_ROWS[@]}"; do
+                IFS='|' read -r _ _ l k note <<< "$rec"
+                command -v "$k" &>/dev/null || continue
+                n=$((n + 1))
+                num[$n]=$k
+                printf ' %2d) %-9s %s\n' "$n" "$l" "$note"
+            done
+            if (( n == 0 )); then
                 printf '  look: nothing installed to style\n'
                 return 0
             fi
 
-            # Ctrl-C must not leave the terminal with a hidden cursor, reverse
-            # video or a muted tty
-            trap 'stty echo 2>/dev/null || true; printf "\e[0m\e[?25h"; exit 130' INT TERM
-            printf '\e[?25l'
-            # echo stays off for the whole picker: between reads the tty would
-            # print keys pressed while the redraw runs all over the list
-            stty -echo 2>/dev/null || true
-
-            lines=0
-            # one printf per row and every row is cut to the terminal width, so
-            # a row is always exactly one visual row and counting back cannot drift.
-            line() {
-                local st="$1" row="$2"
-                row=${row:0:cols-1}
-                printf '%s%s\e[0m\e[K\n' "$st" "$row"
-                lines=$((lines + 1))
-            }
-            draw() {
-                cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
-                if (( lines > 0 )); then printf '\e[%dA' "$lines"; fi
-                lines=0
-                line "$b" "Apply your look"
-                line "$dim" "optional - blur and wallpaper colours still apply"
-                for i in "${!label[@]}"; do
-                    mark="[ ]"
-                    if [[ -n ${on[$i]:-} ]]; then mark="[x]"; fi
-                    printf -v row ' %s %-9s%s' "$mark" "${label[i]}" "${note[i]:+ ${note[i]}}"
-                    if [[ $i -eq $cur ]]; then
-                        line $'\e[7m' "$row"
-                    else
-                        line "" "$row"
-                    fi
-                done
-                line "" ""
-                line "$dim" "  up/down or j/k move   space toggle   enter apply   s skip   q quit"
-            }
-
-            draw
-            while :; do
-                changed=0
-                IFS= read -rsn1 key || key=""
-                if [[ -z $key || $key == $'\n' ]]; then break; fi
-                if [[ $key == $'\e' ]]; then
-                    IFS= read -rsn1 -t 0.02 k2 || k2=""
-                    if [[ $k2 == '[' ]]; then
-                        IFS= read -rsn1 -t 0.02 k3 || k3=""
-                        case "$k3" in
-                            A) if (( cur > 0 )); then cur=$((cur - 1)); changed=1; fi ;;
-                            B) if (( cur < ${#label[@]} - 1 )); then cur=$((cur + 1)); changed=1; fi ;;
-                        esac
-                    fi
-                else
-                    case "$key" in
-                        s) skip=1; break ;;
-                        q) quit=1; break ;;
-                        k) if (( cur > 0 )); then cur=$((cur - 1)); changed=1; fi ;;
-                        j) if (( cur < ${#label[@]} - 1 )); then cur=$((cur + 1)); changed=1; fi ;;
-                        ' ')
-                            if [[ -n ${on[$cur]:-} ]]; then unset "on[$cur]"; else on[$cur]=1; fi
-                            changed=1
-                            ;;
-                    esac
-                fi
-                if (( changed )); then draw; fi
-            done
-
-            # one short drain of keys still queued, so a held key cannot spill
-            # onto the next prompt
-            while IFS= read -rsn1 -t 0.01 _; do :; done
-            trap - INT TERM
-            stty echo 2>/dev/null || true
-            printf '\e[0m\e[?25h\n'
-
-            if [[ -n $quit ]]; then printf 'stopped.\n'; exit 1; fi
-
-            LOOK_SELECTED=()
-            if [[ -n $skip ]]; then
+            read -rp "look items to apply (numbers · all · enter to skip · q to stop): " got
+            if [[ $got == q ]]; then
+                printf 'stopped.\n'
+                exit 1
+            fi
+            if [[ -z $got || $got == s ]]; then
                 printf '  look: skipped\n'
                 return 0
             fi
-            for i in "${!label[@]}"; do
-                if [[ -n ${on[$i]:-} ]]; then LOOK_SELECTED[${keys[i]}]=1; fi
-            done
-            local picked="none"
-            (( ${#LOOK_SELECTED[@]} )) && picked="${!LOOK_SELECTED[*]}"
-            printf '  look: %s\n' "$picked"
+            if [[ $got == all ]]; then
+                item=("${num[@]}")
+            else
+                for n in ${got//,/ }; do
+                    [[ $n =~ ^[0-9]+$ && -n ${num[$n]:-} ]] || die "no such look number: $n"
+                    item+=("${num[$n]}")
+                done
+            fi
+            select_look "${item[*]}"
         }
 
         LOOK_SELECTED=()
